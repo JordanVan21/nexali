@@ -1,86 +1,127 @@
-import { describe, it, expect } from "vitest";
-import { parseReceiptImage } from "./receiptParser";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { FunctionsHttpError } from "@supabase/supabase-js";
 
-/**
- * Tests the MOCK adapter's own contract (see receiptParser.ts's module
- * doc): deterministic per file, real items/total/date shape, and the
- * documented error-simulation hook. This is NOT a real OCR/parser test --
- * there is no real backend yet (see the module doc for why).
- */
-describe("parseReceiptImage (mock adapter)", () => {
-  it("resolves with a real merchant, items, and a total", async () => {
-    const file = new File(["x"], "grocery.jpg", { type: "image/jpeg" });
-    const result = await parseReceiptImage(file);
+const invokeMock = vi.fn();
+vi.mock("../supabaseClient", () => ({
+  supabase: { functions: { invoke: (...args: unknown[]) => invokeMock(...args) } },
+}));
 
-    expect(typeof result.merchant).toBe("string");
-    expect(result.items.length).toBeGreaterThan(0);
-    expect(result.totalCents).toBeGreaterThan(0);
+const prepareMock = vi.fn();
+vi.mock("./receiptImage", () => ({
+  prepareReceiptImage: (...args: unknown[]) => prepareMock(...args),
+}));
+
+import { parseReceiptImage, toParsedReceiptResult, todayIso } from "./receiptParser";
+
+const validResponse = {
+  merchant: "Wendy's",
+  purchaseDate: "2024-03-05",
+  items: [
+    { name: "Baconator", quantity: 1, totalCents: 850 },
+    { name: "Fries", quantity: 2, totalCents: 650 },
+  ],
+  extraRows: [{ label: "Sales Tax", amountCents: 145 }],
+  totalCents: 1645,
+};
+
+describe("parseReceiptImage", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    prepareMock.mockReset();
+    prepareMock.mockImplementation(async (f: File) => f);
   });
 
-  it("every item has a name, a positive quantity, and a positive totalCents", async () => {
-    const file = new File(["x"], "receipt.jpg", { type: "image/jpeg" });
-    const result = await parseReceiptImage(file);
+  it("uploads the prepared image to scan-receipt as multipart form data", async () => {
+    const original = new File(["heic"], "IMG_1.HEIC", { type: "image/heic" });
+    const prepared = new File(["jpg"], "IMG_1.jpg", { type: "image/jpeg" });
+    prepareMock.mockResolvedValue(prepared);
+    invokeMock.mockResolvedValue({ data: validResponse, error: null });
 
-    for (const item of result.items) {
-      expect(item.name.length).toBeGreaterThan(0);
-      expect(item.quantity).toBeGreaterThan(0);
-      expect(item.totalCents).toBeGreaterThan(0);
-    }
+    const result = await parseReceiptImage(original);
+
+    expect(prepareMock).toHaveBeenCalledWith(original);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    const [name, options] = invokeMock.mock.calls[0];
+    expect(name).toBe("scan-receipt");
+    const body = (options as { body: FormData }).body;
+    expect(body).toBeInstanceOf(FormData);
+    const sent = body.get("file") as File;
+    expect(sent.name).toBe("IMG_1.jpg");
+    expect(sent.type).toBe("image/jpeg");
+    expect(result).toEqual(validResponse);
   });
 
-  it("returns a real ISO yyyy-mm-dd purchaseDate", async () => {
-    const file = new File(["x"], "receipt.jpg", { type: "image/jpeg" });
-    const result = await parseReceiptImage(file);
+  it("defaults a missing purchase date to today so the split can be submitted", async () => {
+    invokeMock.mockResolvedValue({ data: { ...validResponse, purchaseDate: null }, error: null });
+
+    const result = await parseReceiptImage(new File(["x"], "r.jpg", { type: "image/jpeg" }));
+
+    expect(result.purchaseDate).toBe(todayIso());
     expect(result.purchaseDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
-  it("is deterministic for the same file name/size across calls", async () => {
-    const file = () => new File(["x"], "same-file.jpg", { type: "image/jpeg" });
-    const a = await parseReceiptImage(file());
-    const b = await parseReceiptImage(file());
-    expect(a.merchant).toBe(b.merchant);
-    expect(a.items).toEqual(b.items);
+  it("todayIso uses the local calendar day", () => {
+    expect(todayIso(new Date(2024, 0, 5, 23, 59))).toBe("2024-01-05");
   });
 
-  it("different file names can produce different mock receipts (not always the exact same one)", async () => {
-    const names = ["one.jpg", "two.jpg", "three.jpg", "four.jpg", "five.jpg", "six.jpg"];
-    const results = await Promise.all(names.map((n) => parseReceiptImage(new File(["x"], n, { type: "image/jpeg" }))));
-    const merchants = new Set(results.map((r) => r.merchant));
-    // Any single pair could collide by chance (hash % 3), but across six
-    // distinct names at least two different mock templates should appear.
-    expect(merchants.size).toBeGreaterThan(1);
+  it("surfaces the function's own safe error message", async () => {
+    const response = new Response(JSON.stringify({ error: "You've reached today's receipt scan limit. Try again tomorrow." }), {
+      status: 429,
+    });
+    invokeMock.mockResolvedValue({ data: null, error: new FunctionsHttpError(response) });
+
+    await expect(parseReceiptImage(new File(["x"], "r.jpg", { type: "image/jpeg" }))).rejects.toThrow(/scan limit/);
   });
 
-  it("truthfully includes tax/tip rows when the mock template has them", async () => {
-    const file = new File(["x"], "coffee-run.jpg", { type: "image/jpeg" });
-    const result = await parseReceiptImage(file);
-    // At least one of the three templates always carries an extra row;
-    // run against several distinct names so this doesn't depend on which
-    // template a specific filename happens to hash to.
-    const anyHasExtraRows = await Promise.all(
-      ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg"].map(async (name) => {
-        const r = await parseReceiptImage(new File(["x"], name, { type: "image/jpeg" }));
-        return r.extraRows.length > 0;
-      })
+  it("falls back to a generic message for network/relay errors", async () => {
+    invokeMock.mockResolvedValue({ data: null, error: new Error("Failed to send a request to the Edge Function") });
+
+    await expect(parseReceiptImage(new File(["x"], "r.jpg", { type: "image/jpeg" }))).rejects.toThrow(
+      "Couldn't scan this receipt. Please try again."
     );
-    expect(anyHasExtraRows.some(Boolean)).toBe(true);
-    expect(result).toBeTruthy(); // keeps `result` used
   });
 
-  it("the reported total is never invented separately from items -- it's at least the items subtotal", async () => {
-    const file = new File(["x"], "receipt.jpg", { type: "image/jpeg" });
-    const result = await parseReceiptImage(file);
-    const itemsSubtotal = result.items.reduce((sum, i) => sum + i.totalCents, 0);
-    expect(result.totalCents).toBeGreaterThanOrEqual(itemsSubtotal);
+  it("propagates image-preparation errors without calling the function", async () => {
+    prepareMock.mockRejectedValue(new Error("Couldn't open this HEIC photo. Try exporting it as a JPG."));
+
+    await expect(parseReceiptImage(new File(["x"], "r.heic"))).rejects.toThrow(/HEIC/);
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("toParsedReceiptResult", () => {
+  it("accepts a valid response unchanged", () => {
+    expect(toParsedReceiptResult(validResponse)).toEqual(validResponse);
   });
 
-  it("rejects with a user-safe message for a filename simulating a parser failure (the mock's documented testing hook)", async () => {
-    const file = new File(["x"], "bad-error-photo.jpg", { type: "image/jpeg" });
-    await expect(parseReceiptImage(file)).rejects.toThrow(/couldn't read/i);
+  it("drops malformed items/rows and normalizes merchant/date", () => {
+    const result = toParsedReceiptResult({
+      merchant: "  ",
+      purchaseDate: "March 5",
+      items: [
+        { name: "Ok", quantity: 1, totalCents: 100 },
+        { name: "", quantity: 1, totalCents: 100 },
+        { name: "Fraction", quantity: 1, totalCents: 1.5 },
+        { name: "Zero", quantity: 1, totalCents: 0 },
+        { name: "NoQty", quantity: 0, totalCents: 100 },
+        null,
+      ],
+      extraRows: [{ label: "Tax", amountCents: 10 }, { label: "Bad", amountCents: "10" }],
+      totalCents: 110,
+    });
+    expect(result).toEqual({
+      merchant: null,
+      purchaseDate: null,
+      items: [{ name: "Ok", quantity: 1, totalCents: 100 }],
+      extraRows: [{ label: "Tax", amountCents: 10 }],
+      totalCents: 110,
+    });
   });
 
-  it("rejects for a filename containing 'fail' too", async () => {
-    const file = new File(["x"], "fail-case.jpg", { type: "image/jpeg" });
-    await expect(parseReceiptImage(file)).rejects.toBeTruthy();
-  });
+  it.each([null, "x", {}, { items: [], extraRows: [] }, { items: [], extraRows: [], totalCents: 1.2 }])(
+    "rejects a malformed response: %j",
+    (data) => {
+      expect(() => toParsedReceiptResult(data)).toThrow("Couldn't scan this receipt. Please try again.");
+    }
+  );
 });

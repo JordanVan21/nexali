@@ -1616,3 +1616,58 @@ Split Expenses page/Notifications page/navigation were not visually redesigned �
 ### 44.24 Recommended next phase
 
 With Split Expenses backend approved and deployed, the natural next phases are: (1) Aura (explicitly on hold until now, per every prior Part's closing instruction), or (2) a Split-history/inbox UI surface so a participant can review and respond to a pending split expense from somewhere other than the Notifications feed (removing the manual-dismiss limitation noted in §44.15/§44.16), or (3) a "Mark Paid" workflow for `split_settlements.settled_at` if real settlement tracking becomes a priority. No specific recommendation is made without the user's direction — this Part implements exactly what was scoped, nothing more.
+
+---
+
+## 45. Receipt Scanner Backend (Textract OCR for Split Expenses)
+
+**Status:** deployed 2026-12-14. `npx supabase migration list` shows `20261214000000` applied on the remote, `scan-receipt` is ACTIVE (v1, `verify_jwt: true`), and `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_REGION` are set. Smoke-tested live: the CORS preflight from `http://localhost:5173` returns 204 with the origin echoed back, and an unauthenticated POST is rejected with 401 at the gateway. A real Textract scan with a signed-in user has not yet been verified.
+
+### 45.1 Source and adaptation
+
+Ported from the receipt-scanner project (`github.com/Jeffrey-F-Guo/receipt-scanner`). That project runs: browser → WebSocket (API Gateway) → presigned S3 PUT → GuardDuty malware scan → clean bucket → Python Lambda → Textract `AnalyzeExpense` → result pushed back over the WebSocket.
+
+Nexali keeps the same OCR engine and parsing approach but follows the existing Supabase architecture (no S3, API Gateway, Lambda, or WebSocket):
+
+```
+browser --(multipart JPEG/PNG + user JWT)--> scan-receipt Edge Function --(Bytes)--> Textract AnalyzeExpense
+        <------------------------ ParsedReceiptResult JSON ------------------------
+```
+
+A single synchronous call replaces the async pipeline: a receipt takes a few seconds, which fits a request/response, and Split Expenses already shows a per-receipt Processing state. The image is held in memory for the request only and **never stored**, so there is no bucket to secure, scan, or clean up. GuardDuty's role (untrusted bytes never reach processing unchecked) is covered by: authenticated callers only, a 5 MB cap, and magic-byte validation (JPEG/PNG only, regardless of the declared MIME type). Textract parses the image itself; no Nexali code decodes it server-side.
+
+### 45.2 Files
+
+- `supabase/functions/_shared/textractExpense.ts` — pure parser (no Deno/browser APIs). Ports `parse_summaryfields`/`parse_lineitemgroups` and extends them: money → integer cents (`$1,234.50`, `3.00-`, `(3.00)`, decimal comma), `QUANTITY`, `UNIT_PRICE × QUANTITY` fallback when `PRICE` is missing, ISO date parsing (numeric month-first unless the first part can only be a day, plus textual months), `TAX`/`GRATUITY`/`SERVICE_CHARGE`/`DISCOUNT` and negative item lines as `extraRows` (never splittable items), highest-confidence `TOTAL` → `AMOUNT_PAID` → `AMOUNT_DUE` → computed sum, vendor via `VENDOR_NAME` or `NAME` in the `VENDOR` group, and the document with the most line items when Textract returns several.
+- `supabase/functions/scan-receipt/index.ts` (+ `deno.json`, `config.toml` entry with `verify_jwt = true`). Order of operations: CORS (same allowlist as `delete-user`) → `auth.getUser()` from the caller's JWT → form/size/magic-byte validation → `consume_receipt_scan_quota()` → Textract (SigV4 via `npm:aws4fetch@1.0.20`, 2 retries on 5xx) → parse. Uses the anon key + caller JWT only, never the service-role key. Errors are safe, generic client messages (401/400/413/415/422/429/502/503/500); details are logged server-side only.
+- `supabase/migrations/20261214000000_receipt_scan_quota.sql` — `receipt_scan_usage(user_id, usage_date, scan_count)`, RLS enabled with no policies and no table grants, plus `consume_receipt_scan_quota()` (`SECURITY DEFINER`, pinned `search_path`, `auth.uid()`-only, no parameters, `authenticated` only). It does an atomic conditional upsert (`ON CONFLICT ... DO UPDATE ... WHERE scan_count < limit`) so concurrent scans can't exceed the limit. **Limit: 30 scans per user per UTC day.** It also prunes the user's rows older than 30 days. `user_id` cascades from `auth.users`, so account deletion cleans these rows up and `delete_user_everything()` is unchanged (this is not financial data).
+- `src/lib/receiptImage.ts` (new, adapted from the reference `Frontend/src/lib/image.ts`) — HEIC/HEIF → JPEG via lazily loaded `heic2any@0.0.4` (a separate build chunk, downloaded only for HEIC uploads); downscales to a 2500 px long edge / re-encodes over 4 MB; re-encodes non-JPEG/PNG types to JPEG.
+- `src/lib/receiptParser.ts` — the mock body of `parseReceiptImage()` is replaced by the real call, as the module's original comment intended. The signature and `ParsedReceiptResult` are unchanged, so `useSplitExpensesState.ts` is untouched. The response is validated at runtime (`toParsedReceiptResult`), and the function's own `{ error }` message is shown to the user.
+- `src/components/splitExpenses/ReceiptUploadArea.tsx` — also accepts `.heic/.heif` files whose MIME type is empty (common on non-Apple browsers). No visual change.
+- `src/types/database.types.ts` — `receipt_scan_usage` table and `consume_receipt_scan_quota` function.
+
+### 45.3 Deployment (requires approval, not run)
+
+1. AWS: create an IAM user (or role) with a policy allowing only `textract:AnalyzeExpense`, then generate an access key.
+2. `npx supabase secrets set AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_REGION=us-west-2` (any Textract region). `ALLOWED_ORIGINS` is shared with `delete-user`.
+3. `npx supabase db push` (applies `20261214000000_receipt_scan_quota.sql`).
+4. `npx supabase functions deploy scan-receipt`.
+
+Until the AWS secrets are set, the function returns 503 "Receipt scanning isn't configured yet." and the receipt card shows its normal Error state.
+
+### 45.4 Tests
+
+- `supabase/functions/_shared/textractExpense.test.ts` — money/quantity/date/text parsing (including rejections), full-receipt mapping, extra rows and dedupe, unit-price fallback, skipped lines, total precedence, vendor-group fallback, multi-document choice, `NoReceiptDataError`.
+- `src/lib/receiptParser.test.ts` (rewritten; the mock-adapter tests no longer apply) — multipart upload of the *prepared* file, safe error passthrough from `FunctionsHttpError`, generic fallback, no call when preparation fails, runtime response validation.
+- `src/lib/receiptImage.test.ts` — HEIC detection, resize math, re-encode decision, filename handling.
+- `src/features/splitExpenses/receiptScanQuotaMigration.test.ts` — static checks of the migration (RLS/grants/identity/atomic limit) and the function (auth before validation, validation before quota, quota before Textract; no service-role key or storage; credentials only from env).
+
+The existing `SplitExpenses`/`useSplitExpensesState` tests mock `parseReceiptImage` and still pass unchanged. The function itself has not been run against real Textract: no Deno runtime or AWS credentials are available in this environment.
+
+### 45.5 Known limitations
+
+- PDFs aren't accepted (the Split Expenses upload is image-only, and its preview assumes an image). Textract's synchronous API could support single-page PDFs later.
+- Numeric dates are read US month-first when ambiguous (e.g. `03/05/2024` → March 5).
+- **If no date is detected, `parseReceiptImage()` defaults `purchaseDate` to today** (browser-local day). Split Expenses has no date input, and `submit_split_expense()` rejects a receipt without a date. Found in live testing: a HomeGoods receipt scanned without a date failed at Submit, and the old mock had always supplied today's date. A date-edit control on the receipt card would let users correct this but is UI work that hasn't been done yet.
+- Line-item quality depends on Textract. Item and extra-row totals may not exactly match the printed total; `totalCents` stays informational, as before (§44.10).
+- The quota counts a scan before Textract runs, so a scan that later fails still uses one of the day's 30.

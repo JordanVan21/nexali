@@ -5,16 +5,21 @@ import { cn } from "../../lib/utils";
 /**
  * Click-to-upload and drag-and-drop receipt image intake, supporting
  * multiple files in one go. No file leaves the browser here -- selected
- * files are handed to the caller, which runs them through
- * lib/receiptParser.ts (see useSplitExpensesState.ts).
+ * files are handed to the caller, which sends them to the scan-receipt
+ * Edge Function via lib/receiptParser.ts (see useSplitExpensesState.ts).
  */
+
+/** HEIC files often arrive with an empty MIME type on non-Apple browsers. */
+function isReceiptImage(f: File): boolean {
+  return f.type.startsWith("image/") || /\.hei[cf]$/i.test(f.name);
+}
 export function ReceiptUploadArea({ onFilesSelected }: { onFilesSelected: (files: File[]) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragActive, setDragActive] = useState(false);
 
   function handleFiles(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
-    onFilesSelected(Array.from(fileList).filter((f) => f.type.startsWith("image/")));
+    onFilesSelected(Array.from(fileList).filter(isReceiptImage));
   }
 
   function handleChange(e: ChangeEvent<HTMLInputElement>) {
@@ -59,7 +64,7 @@ export function ReceiptUploadArea({ onFilesSelected }: { onFilesSelected: (files
         ref={inputRef}
         id="split-receipt-upload"
         type="file"
-        accept="image/*"
+        accept="image/*,.heic,.heif"
         multiple
         className="sr-only"
         onChange={handleChange}

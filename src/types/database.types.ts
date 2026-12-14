@@ -194,6 +194,24 @@ export type Database = {
         }
         Relationships: []
       }
+      receipt_scan_usage: {
+        Row: {
+          scan_count: number
+          usage_date: string
+          user_id: string
+        }
+        Insert: {
+          scan_count?: number
+          usage_date: string
+          user_id: string
+        }
+        Update: {
+          scan_count?: number
+          usage_date?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       notification_preferences: {
         Row: {
           account_security: boolean
@@ -722,6 +740,10 @@ export type Database = {
       }
       decline_split_expense: {
         Args: { p_split_id: string }
+        Returns: Json
+      }
+      consume_receipt_scan_quota: {
+        Args: Record<PropertyKey, never>
         Returns: Json
       }
     }
