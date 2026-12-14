@@ -1,0 +1,163 @@
+-- Authorization / abuse-case suite. LOCAL DATABASE ONLY.
+--
+--   npx supabase db query --local -f supabase/tests/security/authorization_abuse.sql
+--
+-- Creates two synthetic users, runs each case as the given role, and
+-- compares the outcome with the expectation. Everything runs inside one
+-- transaction that ALWAYS ends in an exception, so nothing persists. The
+-- result is the exception message: "AUTHZ_SUITE PASS n/n" or
+-- "AUTHZ_SUITE FAIL ..." with the failing cases.
+--
+-- Guard: refuses to run if the database already has more than 5 auth users
+-- (i.e. is not a fresh local database).
+--
+-- Kept as a single DO statement (no explicit BEGIN): it runs in its own
+-- transaction, and the closing exception rolls all of it back.
+
+DO $suite$
+DECLARE
+  a uuid := '11111111-1111-4111-8111-111111111111';
+  b uuid := '22222222-2222-4222-8222-222222222222';
+  b_category int;
+  b_tx int;
+  a_notification uuid;
+  r record;
+  v_out text;
+  v_state text;
+  v_actual text;
+  v_pass int := 0;
+  v_total int := 0;
+  v_fail text := '';
+BEGIN
+  IF (SELECT count(*) FROM auth.users) > 5 THEN
+    RAISE EXCEPTION 'AUTHZ_SUITE refused: this does not look like a fresh local database';
+  END IF;
+
+  -- ---------- Seed (as the migration owner) ----------
+  INSERT INTO auth.users (id, email, aud, role, instance_id, created_at, updated_at)
+  VALUES (a, 'a@test.local', 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', now(), now()),
+         (b, 'b@test.local', 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000', now(), now());
+  -- handle_new_user() created both profiles if the trigger works.
+  INSERT INTO public.categories (name, type, user_id) VALUES ('B private', 'expense', b) RETURNING id INTO b_category;
+  INSERT INTO public.transactions (user_id, amount, occurred_at, note) VALUES (b, 42, now(), 'B secret') RETURNING id INTO b_tx;
+  INSERT INTO public.notifications (user_id, type, title, description)
+  VALUES (a, 'system', 'Hello', 'Original') RETURNING id INTO a_notification;
+
+  -- ---------- Cases: (name, role, actor, sql returning one text value, expected) ----------
+  -- expected: a literal value, or 'ERR:<sqlstate>' for an expected error.
+  FOR r IN SELECT * FROM (VALUES
+    -- Trigger path (sign-up) still works
+    ('signup trigger created profiles', 'postgres', a,
+       format('SELECT count(*)::text FROM public.profiles WHERE id IN (%L, %L)', a, b), '2'),
+
+    -- Legitimate app flows for a signed-in user
+    ('A inserts own transaction', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.transactions (user_id, amount, occurred_at) VALUES (%L, 10, now()) RETURNING 1) SELECT count(*)::text FROM x', a), '1'),
+    ('A reads own transactions via view', 'authenticated', a,
+       'SELECT count(*)::text FROM public.v_tx_search', '1'),
+    ('A inserts own category', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.categories (name, type, user_id) VALUES (%L, %L, %L) RETURNING 1) SELECT count(*)::text FROM x', 'Mine', 'expense', a), '1'),
+    ('A inserts own budget', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.budgets (user_id, amount, month, year) VALUES (%L, 100, 1, 2026) RETURNING 1) SELECT count(*)::text FROM x', a), '1'),
+    ('A updates own profile name', 'authenticated', a,
+       format('WITH x AS (UPDATE public.profiles SET full_name = %L WHERE id = %L RETURNING 1) SELECT count(*)::text FROM x', 'A', a), '1'),
+    ('A marks own notification read', 'authenticated', a,
+       format('WITH x AS (UPDATE public.notifications SET read_at = now() WHERE id = %L RETURNING 1) SELECT count(*)::text FROM x', a_notification), '1'),
+    ('A saves settings (update_user_settings -> is_valid_tz, prefs upsert)', 'authenticated', a,
+       'SELECT ''ok'' FROM (SELECT public.update_user_settings(''UTC'', ''USD'', ''mdy'', ''standard'', true, false, true, true)) s', 'ok'),
+    ('A loads dashboard_summary', 'authenticated', a,
+       'SELECT (public.dashboard_summary() IS NOT NULL)::text', 'true'),
+    ('A lists friends', 'authenticated', a,
+       'SELECT count(*)::text FROM public.list_friends()', '0'),
+    ('A consumes receipt scan quota', 'authenticated', a,
+       'SELECT (public.consume_receipt_scan_quota()->>''allowed'')', 'true'),
+
+    -- Horizontal access (user A vs user B)
+    ('A cannot read B transactions', 'authenticated', a,
+       format('SELECT count(*)::text FROM public.transactions WHERE user_id = %L', b), '0'),
+    ('A cannot insert a transaction as B', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.transactions (user_id, amount, occurred_at) VALUES (%L, 1, now()) RETURNING 1) SELECT count(*)::text FROM x', b), 'ERR:42501'),
+    ('A cannot reassign own transaction to B', 'authenticated', a,
+       format('WITH x AS (UPDATE public.transactions SET user_id = %L WHERE user_id = %L RETURNING 1) SELECT count(*)::text FROM x', b, a), 'ERR:42501'),
+    ('A cannot delete B transaction', 'authenticated', a,
+       format('WITH x AS (DELETE FROM public.transactions WHERE id = %s RETURNING 1) SELECT count(*)::text FROM x', b_tx), '0'),
+    ('A cannot update B profile', 'authenticated', a,
+       format('WITH x AS (UPDATE public.profiles SET full_name = %L WHERE id = %L RETURNING 1) SELECT count(*)::text FROM x', 'pwned', b), '0'),
+    ('A cannot see B private category', 'authenticated', a,
+       format('SELECT count(*)::text FROM public.categories WHERE id = %s', b_category), '0'),
+    -- Known gap SEC-04 (phase S3): reference to another user's category is still accepted.
+    ('KNOWN GAP SEC-04: A can attach own tx to B category', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.transactions (user_id, amount, occurred_at, category_id) VALUES (%L, 1, now(), %s) RETURNING 1) SELECT count(*)::text FROM x', a, b_category), '1'),
+
+    -- Least privilege (S1)
+    ('A cannot TRUNCATE transactions', 'authenticated', a,
+       'SELECT count(*)::text FROM (SELECT 1) s WHERE false; TRUNCATE public.transactions', 'ERR:42501'),
+    ('A cannot call _compute_split_settlements', 'authenticated', a,
+       'SELECT public._compute_split_settlements(gen_random_uuid())::text', 'ERR:42501'),
+    ('A cannot call _split_expense_summary', 'authenticated', a,
+       'SELECT public._split_expense_summary(gen_random_uuid())::text', 'ERR:42501'),
+    ('A cannot call delete_user_everything', 'authenticated', a,
+       format('SELECT public.delete_user_everything(%L)::text', b), 'ERR:42501'),
+    ('A cannot edit notification text', 'authenticated', a,
+       format('WITH x AS (UPDATE public.notifications SET description = %L WHERE id = %L RETURNING 1) SELECT count(*)::text FROM x', 'x', a_notification), 'ERR:42501'),
+    ('A cannot insert notifications', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.notifications (user_id, type, title, description) VALUES (%L, %L, %L, %L) RETURNING 1) SELECT count(*)::text FROM x', a, 'system', 't', 'd'), 'ERR:42501'),
+    ('A cannot delete own profile row', 'authenticated', a,
+       format('WITH x AS (DELETE FROM public.profiles WHERE id = %L RETURNING 1) SELECT count(*)::text FROM x', a), 'ERR:42501'),
+    ('A cannot read split_settlements directly', 'authenticated', a,
+       'SELECT count(*)::text FROM public.split_settlements', 'ERR:42501'),
+    ('A cannot read friend_requests directly', 'authenticated', a,
+       'SELECT count(*)::text FROM public.friend_requests', 'ERR:42501'),
+    ('A cannot read receipt_scan_usage', 'authenticated', a,
+       'SELECT count(*)::text FROM public.receipt_scan_usage', 'ERR:42501'),
+
+    -- Anonymous caller
+    ('anon cannot read categories', 'anon', NULL,
+       'SELECT count(*)::text FROM public.categories', 'ERR:42501'),
+    ('anon cannot read transactions', 'anon', NULL,
+       'SELECT count(*)::text FROM public.transactions', 'ERR:42501'),
+    ('anon cannot call dashboard_summary', 'anon', NULL,
+       'SELECT public.dashboard_summary()::text', 'ERR:42501'),
+    ('anon cannot call search_nexali_users', 'anon', NULL,
+       'SELECT count(*)::text FROM public.search_nexali_users(''te'')', 'ERR:42501'),
+    ('anon cannot call _split_expense_summary', 'anon', NULL,
+       'SELECT public._split_expense_summary(gen_random_uuid())::text', 'ERR:42501')
+  ) AS t(name, role, actor, sql, expected)
+  LOOP
+    v_total := v_total + 1;
+    BEGIN
+      IF r.role <> 'postgres' THEN
+        PERFORM set_config('request.jwt.claims',
+          json_build_object('sub', r.actor, 'role', r.role)::text, true);
+        PERFORM set_config('request.jwt.claim.sub', coalesce(r.actor::text, ''), true);
+        EXECUTE format('SET LOCAL ROLE %I', r.role);
+      END IF;
+
+      IF position('; TRUNCATE' IN r.sql) > 0 THEN
+        EXECUTE split_part(r.sql, '; ', 2);
+        v_actual := 'executed';
+      ELSE
+        EXECUTE r.sql INTO v_out;
+        v_actual := coalesce(v_out, 'NULL');
+      END IF;
+      RESET ROLE;
+    EXCEPTION WHEN others THEN
+      GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE;
+      v_actual := 'ERR:' || v_state;
+      RESET ROLE;
+    END;
+
+    IF v_actual = r.expected THEN
+      v_pass := v_pass + 1;
+    ELSE
+      v_fail := v_fail || format(E'\n  - %s: expected %s, got %s', r.name, r.expected, v_actual);
+    END IF;
+  END LOOP;
+
+  IF v_pass = v_total THEN
+    RAISE EXCEPTION 'AUTHZ_SUITE PASS %/% (rolled back)', v_pass, v_total;
+  ELSE
+    RAISE EXCEPTION 'AUTHZ_SUITE FAIL %/% passed (rolled back)%', v_pass, v_total, v_fail;
+  END IF;
+END
+$suite$;

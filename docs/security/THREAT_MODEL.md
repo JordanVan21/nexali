@@ -1,0 +1,111 @@
+# Threat Model
+
+Method: STRIDE per trust boundary. **Re-run** the relevant section whenever a feature adds an entry point, data store, third party or privileged operation. Findings referenced as SEC-xx are tracked in [RISK_REGISTER.md](RISK_REGISTER.md).
+
+_Last updated: 2026-12-14 (initial)._
+
+## 1. Assets
+
+| Asset | Sensitivity | Where |
+|---|---|---|
+| Transactions, budgets, categories, financial summaries | High (personal financial data) | `transactions`, `budgets`, `categories`, aggregate RPCs |
+| Split expenses (who owes whom, shares, receipts) | High (shared across users) | `split_*` tables, split RPCs |
+| Identity: email, name, phone, location, bio, avatar | High/PII | `auth.users`, `profiles`, `avatars` bucket |
+| Social graph | Medium | `friendships`, `friend_requests` |
+| Sessions (access/refresh tokens) | Critical | Browser `localStorage` (supabase-js) |
+| Service-role key, AWS keys | Critical | Supabase Edge Function secrets only |
+| Receipt images | High (transient) | In memory in `scan-receipt`, then AWS Textract |
+
+## 2. Actors
+
+| Actor | Trust |
+|---|---|
+| Unauthenticated visitor | Untrusted; holds the public anon key |
+| Authenticated user | Trusted only for their own data |
+| Friend / split participant | Trusted for the split data they participate in, nothing else |
+| Malicious authenticated user / compromised account | Hostile; can call any exposed API directly |
+| Compromised dependency or third party | Hostile code in the browser or build |
+| Owner/admin (dashboard, service role) | Fully trusted; its compromise is catastrophic |
+
+## 3. Entry points and trust boundaries
+
+```
+ Browser (React SPA, anon key, user JWT in localStorage)
+   │  TB1: internet → Supabase public APIs (everything here is attacker-controllable)
+   ├── Auth API (/auth/v1)            sign-up, sign-in, reset, token refresh
+   ├── PostgREST (/rest/v1)           tables (RLS) + RPCs (SECURITY DEFINER = privileged)
+   │      TB2: RLS / function boundary → postgres-owned data
+   ├── Storage (/storage/v1)          avatars bucket (public read)
+   └── Edge Functions (/functions/v1)
+          delete-user   (JWT → service role)        TB3: user → service-role privilege
+          scan-receipt  (JWT → AWS Textract)        TB4: Nexali → third party (AWS)
+ Developer machine / GitHub (public repo) / Supabase CLI     TB5: supply chain & deployment
+```
+
+## 4. STRIDE analysis
+
+### TB1/TB2 — Data API, RLS and RPCs
+| STRIDE | Threat | Current mitigation | Gap |
+|---|---|---|---|
+| S | Forged identity in request body | Identity from `auth.uid()`; RPCs take no user id | — |
+| T | Write rows owned by others / reassign ownership | RLS `WITH CHECK auth.uid() = user_id` | Cross-user `category_id` refs (SEC-04); notification columns (SEC-16) |
+| T | Corrupt split records | Writes only via RPCs | **Internal settlement helper callable by anyone (SEC-01)** |
+| R | Deny having submitted/accepted a split | Rows timestamped, idempotency keys | No audit log of security events (see §6) |
+| I | Read others' financial data (IDOR/BOLA) | RLS on all tables; invoker view | **Split summary helper callable by anyone (SEC-01)**; directory enumeration (SEC-08) |
+| D | Resource exhaustion via expensive queries | Pagination, server aggregates | No per-user rate limits except scans (SEC-15); unbounded text (SEC-06) |
+| E | Call privileged functions | Most definer RPCs check `auth.uid()` | Default EXECUTE grants on every function (SEC-02) |
+
+### Auth
+| STRIDE | Threat | Mitigation | Gap |
+|---|---|---|---|
+| S | Credential stuffing / brute force | Supabase Auth rate limits | Hosted settings unverified (SEC-10); no MFA, no CAPTCHA |
+| S | Session theft via XSS | React escaping; no HTML sinks | Tokens in localStorage, no CSP (SEC-09) |
+| E | Stolen session performs destructive actions | Typed DELETE confirmation | No reauthentication (SEC-11) |
+| I | Account enumeration | Generic auth errors (frontend) | Search RPC oracle (SEC-08) |
+
+### TB3 — delete-user (service role)
+| Threat | Mitigation | Gap |
+|---|---|---|
+| Delete another user's account | Target derived from verified JWT only; RPC is service-role-only | — |
+| Cross-origin abuse | CORS allowlist | — |
+| Stolen session deletes account | — | SEC-11 |
+
+### TB4 — scan-receipt (AWS)
+| Threat | Mitigation | Gap |
+|---|---|---|
+| Cost abuse | Per-user daily quota (atomic) | — |
+| Malicious file | Magic-byte JPEG/PNG check, 5 MB cap; nothing stored | — |
+| Data disclosure to third party | Image not retained by Nexali; AWS key scoped to one action | Privacy notice (SEC-22) |
+| Credential leak | Keys in Supabase secrets only | Rotation procedure (INCIDENT_RESPONSE) |
+
+### Storage
+| Threat | Mitigation | Gap |
+|---|---|---|
+| Overwrite others' avatars | Policies restrict to own `uid` prefix | — |
+| Host malicious content / storage abuse | — | SEC-05 |
+| Track friends via external avatar URL | — | SEC-06 |
+
+### TB5 — Supply chain and deployment
+| Threat | Mitigation | Gap |
+|---|---|---|
+| Vulnerable or malicious dependency | Lockfile | Known advisories (SEC-03, SEC-13); no SCA in CI (SEC-12) |
+| Secret committed to the public repo | `.gitignore`; clean history | No automated secret scanning (SEC-12) |
+| Unreviewed change to main | — | Branch protection unknown (SEC-12) |
+| Testing damages production | Rolled-back transactions only | No staging/local DB use (SEC-14) |
+
+## 5. Abuse cases (to keep as negative tests)
+
+1. User A calls `GET /rest/v1/transactions?user_id=eq.<B>`: must return `[]`.
+2. User A inserts a transaction with `user_id = B`: must be rejected.
+3. User A updates their transaction to `user_id = B`: must be rejected.
+4. User A attaches a transaction to B's personal category: **currently allowed (SEC-04)**.
+5. Anyone calls `/rpc/_compute_split_settlements` with a known split id: **currently allowed (SEC-01)**.
+6. A non-participant calls `accept_split_expense(split)`: must raise "not a participant".
+7. Anonymous call to any user-data RPC: must raise or return nothing.
+8. User uploads `avatar.svg` with script, or a 500 MB file: **currently allowed (SEC-05)**.
+9. A friend-request flood against a victim: **currently unthrottled (SEC-15)**.
+10. Sign in as B in a tab where A's session expired: no A data may render.
+
+## 6. Security event visibility
+
+Supabase retains Auth and API logs for a limited time. The app has no security audit trail of its own (deletions, password changes, failed authorization). Recommendation (phase S7): rely on Supabase Auth logs plus a minimal `security_events` table written only by definer functions for account deletion and privilege-relevant actions, with no financial payloads.
