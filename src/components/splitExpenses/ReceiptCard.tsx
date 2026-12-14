@@ -257,7 +257,7 @@ export function ReceiptCard({
                   <span className="numeric">{formatCurrency(centsToDollars(row.amountCents))}</span>
                 </div>
               ))}
-              <p className="text-xs italic">Not yet included in the split — coming in a future update.</p>
+              <p className="text-xs italic">Split in proportion to each person's items.</p>
             </div>
           )}
 

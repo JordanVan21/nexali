@@ -414,9 +414,10 @@ describe("SplitExpenses page", () => {
           expect.objectContaining({
             merchant: "Wendy's",
             payerUserId: "test-user-id",
-            // Items subtotal (850 + 650), NOT the parsed total with tax --
-            // tax/tip are not split in v1 (matches receiptItemsSubtotalCents()).
-            totalCents: 1500,
+            // Items (850 + 650) plus the Sales Tax row (145), which is now
+            // split proportionally (matches receiptSplitTotalCents()).
+            totalCents: 1645,
+            adjustments: [{ label: "Sales Tax", amountCents: 145, position: 0 }],
           }),
         ],
       });

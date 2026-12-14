@@ -1671,3 +1671,63 @@ The existing `SplitExpenses`/`useSplitExpensesState` tests mock `parseReceiptIma
 - **If no date is detected, `parseReceiptImage()` defaults `purchaseDate` to today** (browser-local day). Split Expenses has no date input, and `submit_split_expense()` rejects a receipt without a date. Found in live testing: a HomeGoods receipt scanned without a date failed at Submit, and the old mock had always supplied today's date. A date-edit control on the receipt card would let users correct this but is UI work that hasn't been done yet.
 - Line-item quality depends on Textract. Item and extra-row totals may not exactly match the printed total; `totalCents` stays informational, as before (§44.10).
 - The quota counts a scan before Textract runs, so a scan that later fails still uses one of the day's 30.
+
+---
+
+## 46. Split Expenses — Proportional Tax, Tips, Fees and Discounts
+
+**Status:** implemented and live-verified inside a rolled-back transaction. Migration `20261214000100_split_expenses_proportional_adjustments.sql` is **not yet applied** (`npx supabase db push`). This lifts the §44.10/§44.16 limitation that tax/tip/fee/discount rows were shown but never split; it became visible once real receipt scans (§45) produced tax lines.
+
+### 46.1 Rule
+
+For each receipt, the net of its tax/tip/fee (positive) and discount (negative) rows, `A`, is split in proportion to each person's share of the items:
+
+```
+share_i = sign(A) × floor(|A| × itemShare_i / itemsSubtotal)
+```
+
+The leftover cents (always fewer than the number of people on the receipt) go one each to people in the order they first appear in the receipt's item assignments (item order, then each item's participant order). Leftover cents are only handed out once every item is assigned; before that, the preview shows the floors only. The amount being split is `itemsSubtotal + A`. The payer is credited with it, and everyone's shares sum to it exactly.
+
+`receiptAdjustmentShares()` (frontend) and `submit_split_expense()` (server) implement the same integer algorithm. A parity test pins the frontend to the exact numbers the server produced live.
+
+### 46.2 Schema and RPC changes (one forward-only migration)
+
+- `split_receipt_adjustments(receipt_id, position, label, amount_cents ≠ 0)` and `split_adjustment_allocations(receipt_id, user_id, share_cents ≠ 0, UNIQUE(receipt_id, user_id))`. Both have RLS on, no anon/authenticated grants, and a SELECT policy via the existing `_can_view_split_receipt()`. Both cascade from `split_receipts`, and the allocations also cascade from `auth.users`.
+- `submit_split_expense()` (`CREATE OR REPLACE`, generated from the original with exact single-match replacements, so the rest of the body is unchanged):
+  - accepts an optional `adjustments` array per receipt;
+  - the reconciliation check is now `items + adjustments = totalCents`;
+  - writes adjustment rows and their proportional allocations;
+  - `allocated_total_cents` includes adjustment shares;
+  - the creator's transactions are item share + adjustment share, one per receipt, only when > 0.
+- `accept_split_expense()`: the accepting participant's transactions include their adjustment share. The authorization boundary is unchanged.
+- `delete_user_everything()`: also deletes the user's `split_adjustment_allocations`. The service-role guard and grants are unchanged.
+- Backward compatible: a payload without `adjustments` behaves exactly as before, and splits submitted earlier have no adjustment rows, so accepting them yields item shares only, as before.
+
+### 46.3 Frontend
+
+`src/lib/splitExpenses.ts`:
+- new `receiptAdjustmentsCents`, `receiptSplitTotalCents` and `receiptAdjustmentShares`;
+- `receiptParticipantTotals` (and therefore the preview's "Your Amount", the summary card, net balances and settlements) includes adjustment shares;
+- `amountPaidCents` credits `receiptSplitTotalCents`;
+- the submit payload sends `totalCents = items + adjustments` and `adjustments: [{label, amountCents, position}]`, with zero rows dropped.
+
+`ReceiptCard`: the note under the tax/tip rows now reads "Split in proportion to each person's items." No other UI change.
+
+### 46.4 Live verification (rolled back)
+
+The script applied the migration and ran every scenario inside one transaction, ending in a deliberate exception so nothing committed. Afterwards `to_regclass('public.split_receipt_adjustments')` returned `null` and no test receipts remained. Test users are the same as §44.20.
+
+The receipt had 6000 cents of items assigned to the creator, 4000 to the friend, 1000 shared between friend and creator, Sales Tax 880 and a Coupon of -300. Results:
+- adjustment shares: creator 343, friend 237
+- totals: 6843 / 4737, summing to the receipt total 11580
+- settlement: friend → creator 4737
+- transactions: creator 68.43 at submit, friend 47.37 on accept
+- the friend's notification reads "Your share is 47.37 USD"
+- a mismatched total was rejected with "Receipt items, tax, tips and discounts do not add up to the receipt total"
+- a legacy payload without `adjustments` still created a 12.34 transaction
+
+### 46.5 Tests
+
+- `src/lib/splitExpenses.test.ts`: proportional split, leftover-cent order, discounts, netting several rows, no leftover distribution while items are unassigned, the no-adjustment no-op, payer credit and settlement, payload shape, and live-parity numbers.
+- `src/features/splitExpenses/splitExpensesAdjustmentsMigration.test.ts`: tables, RLS/grants, unchanged security shape, the reconciliation check, the allocation formula, transactions including adjustments, and account deletion.
+- `src/pages/SplitExpenses.test.tsx`: the submit payload now carries `totalCents` 1645 and the Sales Tax adjustment.

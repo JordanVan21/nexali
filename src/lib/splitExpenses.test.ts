@@ -20,9 +20,12 @@ import {
   makeYouParticipant,
   overallItemsSubtotalCents,
   overallParticipantTotals,
+  receiptAdjustmentShares,
+  receiptAdjustmentsCents,
   receiptAssignedCents,
   receiptItemsSubtotalCents,
   receiptParticipantTotals,
+  receiptSplitTotalCents,
   receiptUnassignedCents,
   removeParticipantFromReceipts,
   splitBlockReason,
@@ -756,5 +759,133 @@ describe("buildSubmitSplitExpensePayload", () => {
     });
     expect(payload.idempotencyKey).toBe("my-key-123");
     expect(payload.currency).toBe("EUR");
+  });
+});
+
+describe("tax/tip/fee/discount rows (proportional adjustments)", () => {
+  function extra(label: string, amountCents: number) {
+    return { id: label, label, amountCents };
+  }
+
+  // You: $60 of items, Alex: $40 of items, $8 tax.
+  function taxedReceipt(overrides: Partial<SplitReceipt> = {}) {
+    return receipt({
+      items: [
+        item({ id: "a", totalCents: 6000, assignment: { kind: "mine" } }),
+        item({ id: "b", totalCents: 4000, assignment: { kind: "someone_else", participantId: "alex" } }),
+      ],
+      extraRows: [extra("Tax", 800)],
+      ...overrides,
+    });
+  }
+
+  it("splits tax in proportion to each person's items", () => {
+    const r = taxedReceipt();
+    expect(receiptAdjustmentsCents(r)).toBe(800);
+    expect(receiptSplitTotalCents(r)).toBe(10800);
+    expect(receiptAdjustmentShares(r)).toEqual(new Map([[YOU_PARTICIPANT_ID, 480], ["alex", 320]]));
+
+    const totals = receiptParticipantTotals(r);
+    expect(totals.get(YOU_PARTICIPANT_ID)).toBe(6480);
+    expect(totals.get("alex")).toBe(4320);
+    expect([...totals.values()].reduce((a, b) => a + b, 0)).toBe(receiptSplitTotalCents(r));
+  });
+
+  it("gives leftover cents one each in first-appearance order, so shares sum exactly", () => {
+    const r = receipt({
+      items: [item({ totalCents: 1000, assignment: { kind: "shared", participantIds: ["sarah", YOU_PARTICIPANT_ID, "alex"] } })],
+      extraRows: [extra("Tax", 100)],
+    });
+    // Items: sarah 334, you 333, alex 333. Floors: 33, 33, 33 (99) -> 1 leftover cent to sarah.
+    expect(receiptAdjustmentShares(r)).toEqual(new Map([["sarah", 34], [YOU_PARTICIPANT_ID, 33], ["alex", 33]]));
+  });
+
+  it("splits discounts (negative) the same way", () => {
+    const r = receipt({
+      items: [
+        item({ id: "a", totalCents: 500, assignment: { kind: "mine" } }),
+        item({ id: "b", totalCents: 500, assignment: { kind: "someone_else", participantId: "alex" } }),
+      ],
+      extraRows: [extra("Discount", -101)],
+    });
+    expect(receiptAdjustmentShares(r)).toEqual(new Map([[YOU_PARTICIPANT_ID, -51], ["alex", -50]]));
+    expect(receiptSplitTotalCents(r)).toBe(899);
+  });
+
+  it("nets several rows (tax + tip - discount) before splitting", () => {
+    const r = taxedReceipt({ extraRows: [extra("Tax", 800), extra("Tip", 1500), extra("Coupon", -300)] });
+    // Net 2000: you 60% = 1200, alex 40% = 800.
+    expect(receiptAdjustmentShares(r)).toEqual(new Map([[YOU_PARTICIPANT_ID, 1200], ["alex", 800]]));
+  });
+
+  it("hands out no leftover cents while an item is still unassigned", () => {
+    const r = receipt({
+      items: [
+        item({ id: "a", totalCents: 333, assignment: { kind: "mine" } }),
+        item({ id: "b", totalCents: 667, assignment: UNASSIGNED }),
+      ],
+      extraRows: [extra("Tax", 100)],
+    });
+    // floor(100 * 333 / 1000) = 33; the unassigned item's share stays unallocated.
+    expect(receiptAdjustmentShares(r)).toEqual(new Map([[YOU_PARTICIPANT_ID, 33]]));
+  });
+
+  it("is a no-op for receipts without extra rows", () => {
+    const r = taxedReceipt({ extraRows: [] });
+    expect(receiptAdjustmentShares(r).size).toBe(0);
+    expect(receiptParticipantTotals(r).get(YOU_PARTICIPANT_ID)).toBe(6000);
+  });
+
+  it("credits the payer with the full split total, so settlements include tax", () => {
+    const r = taxedReceipt({ payerParticipantId: YOU_PARTICIPANT_ID });
+    expect(amountPaidCents([r], YOU_PARTICIPANT_ID)).toBe(10800);
+
+    const balances = computeNetBalances([r], [makeYouParticipant(), participant("alex", "Alex")]);
+    expect(computeSettlements(balances)).toEqual([{ fromParticipantId: "alex", toParticipantId: YOU_PARTICIPANT_ID, amountCents: 4320 }]);
+  });
+
+  it("sends adjustments and the items+adjustments total in the submit payload", () => {
+    const r = taxedReceipt({ extraRows: [extra("Tax", 800), extra("Zero", 0), extra("Coupon", -300)] });
+    const payload = buildSubmitSplitExpensePayload({
+      idempotencyKey: "k",
+      currency: "USD",
+      creatorUserId: "creator",
+      participants: [makeYouParticipant(), participant("alex", "Alex")],
+      receipts: [r],
+    });
+    expect(payload.receipts[0].totalCents).toBe(10500);
+    expect(payload.receipts[0].adjustments).toEqual([
+      { label: "Tax", amountCents: 800, position: 0 },
+      { label: "Coupon", amountCents: -300, position: 1 },
+    ]);
+  });
+});
+
+describe("frontend/server parity for proportional adjustments", () => {
+  // Same receipt that was verified live against submit_split_expense()
+  // (docs/BACKEND_AUDIT_REPORT.md §46): server recorded adjustment shares
+  // creator 343 / friend 237 and totals 6843 / 4737.
+  it("matches the live-verified server allocation exactly", () => {
+    const r = receipt({
+      payerParticipantId: YOU_PARTICIPANT_ID,
+      items: [
+        item({ id: "a", totalCents: 6000, assignment: { kind: "mine" } }),
+        item({ id: "b", totalCents: 4000, assignment: { kind: "someone_else", participantId: "friend" } }),
+        item({ id: "c", totalCents: 1000, assignment: { kind: "shared", participantIds: ["friend", YOU_PARTICIPANT_ID] } }),
+      ],
+      extraRows: [
+        { id: "t", label: "Sales Tax", amountCents: 880 },
+        { id: "d", label: "Coupon", amountCents: -300 },
+      ],
+    });
+
+    expect(receiptAdjustmentShares(r)).toEqual(new Map([[YOU_PARTICIPANT_ID, 343], ["friend", 237]]));
+    const totals = receiptParticipantTotals(r);
+    expect(totals.get(YOU_PARTICIPANT_ID)).toBe(6843);
+    expect(totals.get("friend")).toBe(4737);
+    expect(receiptSplitTotalCents(r)).toBe(11580);
+
+    const balances = computeNetBalances([r], [makeYouParticipant(), participant("friend", "Friend")]);
+    expect(computeSettlements(balances)).toEqual([{ fromParticipantId: "friend", toParticipantId: YOU_PARTICIPANT_ID, amountCents: 4737 }]);
   });
 });

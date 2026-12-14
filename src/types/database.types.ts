@@ -194,6 +194,70 @@ export type Database = {
         }
         Relationships: []
       }
+      split_receipt_adjustments: {
+        Row: {
+          amount_cents: number
+          created_at: string
+          id: string
+          label: string
+          position: number
+          receipt_id: string
+        }
+        Insert: {
+          amount_cents: number
+          created_at?: string
+          id?: string
+          label: string
+          position: number
+          receipt_id: string
+        }
+        Update: {
+          amount_cents?: number
+          created_at?: string
+          id?: string
+          label?: string
+          position?: number
+          receipt_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "split_receipt_adjustments_receipt_id_fkey"
+            columns: ["receipt_id"]
+            isOneToOne: false
+            referencedRelation: "split_receipts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      split_adjustment_allocations: {
+        Row: {
+          id: string
+          receipt_id: string
+          share_cents: number
+          user_id: string
+        }
+        Insert: {
+          id?: string
+          receipt_id: string
+          share_cents: number
+          user_id: string
+        }
+        Update: {
+          id?: string
+          receipt_id?: string
+          share_cents?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "split_adjustment_allocations_receipt_id_fkey"
+            columns: ["receipt_id"]
+            isOneToOne: false
+            referencedRelation: "split_receipts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       receipt_scan_usage: {
         Row: {
           scan_count: number

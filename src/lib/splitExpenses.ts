@@ -78,11 +78,9 @@ export type SplitReceiptItem = {
 };
 
 /**
- * Tax/tip/discount/fee rows exactly as the parser reports them -- shown
- * truthfully, never invented. These are NOT split between participants in
- * this frontend phase (see splitBlockReason/receiptItemsSubtotalCents doc
- * comments) -- that is explicitly future backend-designed behavior, not
- * guessed at here.
+ * Tax/tip/discount/fee rows exactly as the parser reports them. Split
+ * between participants in proportion to each person's item share (see
+ * receiptAdjustmentShares), matching submit_split_expense() exactly.
  */
 export type SplitReceiptExtraRow = {
   id: string;
@@ -187,17 +185,78 @@ export function itemShareCents(item: SplitReceiptItem): Map<ParticipantId, numbe
   }
 }
 
-/**
- * The sum of this receipt's real item totals -- "the receipt total being
- * split" in the product spec's sense. Deliberately excludes extraRows
- * (tax/tip/discounts/fees): those are displayed truthfully (see
- * SplitReceiptExtraRow) but this frontend phase does not invent a
- * tax/tip-splitting rule, so they never enter the per-participant math.
- * parsedTotalCents (the full receipt total) is shown separately wherever
- * this subtotal is shown, so the two numbers are never confused.
- */
+/** The sum of this receipt's item line totals (excludes tax/tip/fee/discount rows). */
 export function receiptItemsSubtotalCents(receipt: SplitReceipt): number {
   return receipt.items.reduce((sum, item) => sum + item.totalCents, 0);
+}
+
+/** Net of every tax/tip/fee (positive) and discount (negative) row on this receipt. */
+export function receiptAdjustmentsCents(receipt: SplitReceipt): number {
+  return receipt.extraRows.reduce((sum, row) => sum + row.amountCents, 0);
+}
+
+/**
+ * The amount actually being split for this receipt: items plus tax, tips
+ * and fees, minus discounts. This is what the payer is credited with and
+ * what every participant's shares add up to. It can differ from
+ * parsedTotalCents (the printed total) when the scan missed or misread a line.
+ */
+export function receiptSplitTotalCents(receipt: SplitReceipt): number {
+  return receiptItemsSubtotalCents(receipt) + receiptAdjustmentsCents(receipt);
+}
+
+/** Item-share totals only (no tax/tip/discount), summed across every item on the receipt. */
+function receiptItemShareTotals(receipt: SplitReceipt): Map<ParticipantId, number> {
+  const totals = new Map<ParticipantId, number>();
+  for (const item of receipt.items) {
+    for (const [participantId, cents] of itemShareCents(item)) {
+      totals.set(participantId, (totals.get(participantId) ?? 0) + cents);
+    }
+  }
+  return totals;
+}
+
+/**
+ * Each participant's share of the receipt's tax/tip/fee/discount rows, in
+ * proportion to their share of the items. Mirrors submit_split_expense()
+ * exactly, so the preview always matches what the server records:
+ *
+ *   share_i = floor(|A| * itemShare_i / itemsSubtotal), with the sign of A,
+ *
+ * then the leftover cents (always fewer than the number of people) go one
+ * each to people in the order they first appear in the receipt's item
+ * assignments. Leftover cents are only handed out once every item is
+ * assigned; until then the preview shows the floors only.
+ */
+export function receiptAdjustmentShares(receipt: SplitReceipt): Map<ParticipantId, number> {
+  const result = new Map<ParticipantId, number>();
+  const adjustments = receiptAdjustmentsCents(receipt);
+  const subtotal = receiptItemsSubtotalCents(receipt);
+  if (adjustments === 0 || subtotal <= 0) return result;
+
+  const itemShares = receiptItemShareTotals(receipt);
+  const order: ParticipantId[] = [];
+  for (const item of receipt.items) {
+    for (const id of itemAssignmentParticipantIds(item.assignment)) {
+      if ((itemShares.get(id) ?? 0) > 0 && !order.includes(id)) order.push(id);
+    }
+  }
+
+  const sign = adjustments < 0 ? -1 : 1;
+  const magnitude = Math.abs(adjustments);
+  let remainder = magnitude;
+  const floors = order.map((id) => {
+    const share = Math.floor((magnitude * (itemShares.get(id) ?? 0)) / subtotal);
+    remainder -= share;
+    return share;
+  });
+
+  const fullyAssigned = receipt.items.every((item) => isItemAssignmentComplete(item.assignment));
+  order.forEach((id, index) => {
+    const share = floors[index] + (fullyAssigned && index < remainder ? 1 : 0);
+    if (share !== 0) result.set(id, sign * share);
+  });
+  return result;
 }
 
 export function receiptAssignedCents(receipt: SplitReceipt): number {
@@ -210,13 +269,11 @@ export function receiptUnassignedCents(receipt: SplitReceipt): number {
   return receiptItemsSubtotalCents(receipt) - receiptAssignedCents(receipt);
 }
 
-/** Per-participant totals for ONE receipt, summed across every complete item assignment on it. */
+/** Per-participant totals for ONE receipt: their item shares plus their proportional share of tax/tips/fees/discounts. */
 export function receiptParticipantTotals(receipt: SplitReceipt): Map<ParticipantId, number> {
-  const totals = new Map<ParticipantId, number>();
-  for (const item of receipt.items) {
-    for (const [participantId, cents] of itemShareCents(item)) {
-      totals.set(participantId, (totals.get(participantId) ?? 0) + cents);
-    }
+  const totals = receiptItemShareTotals(receipt);
+  for (const [participantId, cents] of receiptAdjustmentShares(receipt)) {
+    totals.set(participantId, (totals.get(participantId) ?? 0) + cents);
   }
   return totals;
 }
@@ -391,11 +448,11 @@ export function removeParticipantFromReceipts(receipts: SplitReceipt[], particip
 // computeNetBalances's doc comment.
 // ============================================================================
 
-/** Sum of the (item-subtotal) amount this participant personally paid, across every receipt where they were the payer. Uses receiptItemsSubtotalCents (the amount actually being split), not parsedTotalCents, so paid and allocated totals reconcile exactly once every receipt has a payer and every item is assigned. */
+/** Sum of what this participant personally paid, across every receipt where they were the payer. Uses receiptSplitTotalCents (the amount actually being split, including tax/tips/discounts), not parsedTotalCents, so paid and allocated totals reconcile exactly once every receipt has a payer and every item is assigned. */
 export function amountPaidCents(receipts: SplitReceipt[], participantId: ParticipantId): number {
   return receipts
     .filter((r) => r.payerParticipantId === participantId)
-    .reduce((sum, r) => sum + receiptItemsSubtotalCents(r), 0);
+    .reduce((sum, r) => sum + receiptSplitTotalCents(r), 0);
 }
 
 export type NetBalance = {
@@ -504,7 +561,10 @@ export type SubmitSplitExpensePayload = {
     categoryId: number;
     payerUserId: string;
     position: number;
+    /** Items + adjustments (receiptSplitTotalCents). */
     totalCents: number;
+    /** Tax/tip/fee (positive) and discount (negative) rows, split proportionally server-side. */
+    adjustments: { label: string; amountCents: number; position: number }[];
     items: {
       description: string;
       quantity: number;
@@ -582,7 +642,10 @@ export function buildSubmitSplitExpensePayload(args: {
       categoryId: receipt.categoryId!,
       payerUserId: toRealId(receipt.payerParticipantId!),
       position: receiptIndex,
-      totalCents: receiptItemsSubtotalCents(receipt),
+      totalCents: receiptSplitTotalCents(receipt),
+      adjustments: receipt.extraRows
+        .filter((row) => row.amountCents !== 0)
+        .map((row, rowIndex) => ({ label: row.label, amountCents: row.amountCents, position: rowIndex })),
       items: receipt.items.map((item, itemIndex) => ({
         description: item.name,
         quantity: item.quantity,
