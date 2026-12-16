@@ -141,6 +141,7 @@ export function CategoryPicker({
               aria-label={globalOnly ? "Search categories" : "Search or create a category"}
               placeholder={globalOnly ? "Search categories…" : "Search or type to create…"}
               value={query}
+              maxLength={60}
               onChange={(e) => setQuery(e.target.value)}
               className="mb-2 text-foreground"
               disabled={busy}

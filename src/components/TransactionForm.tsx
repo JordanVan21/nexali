@@ -245,6 +245,7 @@ export function TransactionForm({ existingTx, onSaved, onCancel }: TransactionFo
         </Label>
         <Input
           id="tx-merchant"
+              maxLength={120}
           type="text"
           placeholder="Where did you shop?"
           value={merchant}
@@ -259,6 +260,7 @@ export function TransactionForm({ existingTx, onSaved, onCancel }: TransactionFo
         </Label>
         <Input
           id="tx-note"
+              maxLength={500}
           type="text"
           placeholder="Optional description"
           value={note}

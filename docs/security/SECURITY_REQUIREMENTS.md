@@ -22,7 +22,7 @@ Baseline: OWASP ASVS 4.0.3 Level 2 where applicable to a Supabase-backed SPA. ID
 | AU-7 | MFA available for users (recommended) | V2.8 | Not offered |
 | **Input and data** | | | |
 | DV-1 | All user-controlled text has length limits at the database | V5.1.3 | **Not met (SEC-06)** |
-| DV-2 | Money stored with exactly 2 decimals and bounded | V5.1.4 | **Not met (SEC-07)** |
+| DV-2 | Money stored with exactly 2 decimals and bounded | V5.1.4 | Met (`numeric(10,2)`; SEC-07 withdrawn) |
 | DV-3 | File uploads restricted by type and size server-side | V12.1.1, V12.2.1 | Met for scans; **not for avatars (SEC-05)** |
 | DV-4 | No raw HTML rendering of user data | V5.3.3 | Met |
 | DV-5 | Redirect targets validated | V5.1.5 | Met (`getSafeRedirectPath`) |

@@ -239,7 +239,7 @@ export default function Profile() {
                 <Camera className="h-4 w-4 xl:h-5 xl:w-5" aria-hidden="true" />
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
                   className="sr-only"
                   onChange={handleAvatarUpload}
                   disabled={uploadAvatarMut.isPending}
@@ -282,7 +282,7 @@ export default function Profile() {
                   {uploadAvatarMut.isPending ? "Uploading…" : "Upload new photo"}
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp"
                     className="sr-only"
                     onChange={handleAvatarUpload}
                     disabled={uploadAvatarMut.isPending}
@@ -352,6 +352,7 @@ export default function Profile() {
                   </Label>
                   <Input
                     id="profile-phone"
+                    maxLength={32}
                     type="tel"
                     value={form.phone}
                     onChange={(e) => setForm({ ...form, phone: e.target.value })}
@@ -365,6 +366,7 @@ export default function Profile() {
                   </Label>
                   <Input
                     id="profile-location"
+                    maxLength={120}
                     value={form.location}
                     onChange={(e) => setForm({ ...form, location: e.target.value })}
                     placeholder="e.g. Seattle, WA"

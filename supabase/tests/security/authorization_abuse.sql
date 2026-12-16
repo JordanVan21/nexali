@@ -40,6 +40,7 @@ BEGIN
   -- handle_new_user() created both profiles if the trigger works.
   INSERT INTO public.categories (name, type, user_id) VALUES ('B private', 'expense', b) RETURNING id INTO b_category;
   INSERT INTO public.transactions (user_id, amount, occurred_at, note) VALUES (b, 42, now(), 'B secret') RETURNING id INTO b_tx;
+  INSERT INTO storage.buckets (id, name, public) VALUES ('avatars', 'avatars', true) ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.notifications (user_id, type, title, description)
   VALUES (a, 'system', 'Hello', 'Original') RETURNING id INTO a_notification;
 
@@ -85,9 +86,38 @@ BEGIN
        format('WITH x AS (UPDATE public.profiles SET full_name = %L WHERE id = %L RETURNING 1) SELECT count(*)::text FROM x', 'pwned', b), '0'),
     ('A cannot see B private category', 'authenticated', a,
        format('SELECT count(*)::text FROM public.categories WHERE id = %s', b_category), '0'),
-    -- Known gap SEC-04 (phase S3): reference to another user's category is still accepted.
-    ('KNOWN GAP SEC-04: A can attach own tx to B category', 'authenticated', a,
-       format('WITH x AS (INSERT INTO public.transactions (user_id, amount, occurred_at, category_id) VALUES (%L, 1, now(), %s) RETURNING 1) SELECT count(*)::text FROM x', a, b_category), '1'),
+    -- SEC-04 (S3): records may only use global or own categories
+    ('A cannot attach own tx to B category', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.transactions (user_id, amount, occurred_at, category_id) VALUES (%L, 1, now(), %s) RETURNING 1) SELECT count(*)::text FROM x', a, b_category), 'ERR:42501'),
+    ('A cannot move own tx to B category', 'authenticated', a,
+       format('WITH x AS (UPDATE public.transactions SET category_id = %s WHERE user_id = %L RETURNING 1) SELECT count(*)::text FROM x', b_category, a), 'ERR:42501'),
+    ('A cannot budget against B category', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.budgets (user_id, amount, month, year, category_id) VALUES (%L, 5, 2, 2026, %s) RETURNING 1) SELECT count(*)::text FROM x', a, b_category), 'ERR:42501'),
+    ('A can use a global category', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.transactions (user_id, amount, occurred_at, category_id) VALUES (%L, 2, now(), (SELECT id FROM public.categories WHERE user_id IS NULL LIMIT 1)) RETURNING 1) SELECT count(*)::text FROM x', a), '1'),
+
+    -- Data integrity (S3)
+    -- amount is numeric(10,2): stored in whole cents, capped by the type
+    ('sub-cent amount is stored in whole cents', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.transactions (user_id, amount, occurred_at) VALUES (%L, 1.005, now()) RETURNING amount) SELECT amount::text FROM x', a), '1.01'),
+    ('oversized amount rejected', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.transactions (user_id, amount, occurred_at) VALUES (%L, 100000000, now()) RETURNING 1) SELECT count(*)::text FROM x', a), 'ERR:22003'),
+    ('zero/negative amount rejected', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.transactions (user_id, amount, occurred_at) VALUES (%L, 0, now()) RETURNING 1) SELECT count(*)::text FROM x', a), 'ERR:23514'),
+    ('501-char note rejected', 'authenticated', a,
+       format('WITH x AS (INSERT INTO public.transactions (user_id, amount, occurred_at, note) VALUES (%L, 1, now(), repeat(%L, 501)) RETURNING 1) SELECT count(*)::text FROM x', a, 'x'), 'ERR:23514'),
+    ('external avatar URL rejected', 'authenticated', a,
+       format('WITH x AS (UPDATE public.profiles SET avatar_url = %L WHERE id = %L RETURNING 1) SELECT count(*)::text FROM x', 'https://evil.example/pixel.gif', a), 'ERR:23514'),
+    ('avatar URL in another user folder rejected', 'authenticated', a,
+       format('WITH x AS (UPDATE public.profiles SET avatar_url = %L WHERE id = %L RETURNING 1) SELECT count(*)::text FROM x', 'https://abcdefghijklmnopqrst.supabase.co/storage/v1/object/public/avatars/' || b || '/x.jpg', a), 'ERR:23514'),
+    ('own-folder avatar URL accepted', 'authenticated', a,
+       format('WITH x AS (UPDATE public.profiles SET avatar_url = %L WHERE id = %L RETURNING 1) SELECT count(*)::text FROM x', 'https://abcdefghijklmnopqrst.supabase.co/storage/v1/object/public/avatars/' || a || '/1-x.jpg', a), '1'),
+    ('A can upload into own avatar folder', 'authenticated', a,
+       format('WITH x AS (INSERT INTO storage.objects (bucket_id, name) VALUES (%L, %L) RETURNING 1) SELECT count(*)::text FROM x', 'avatars', a || '/1-me.jpg'), '1'),
+    ('A cannot upload into B avatar folder', 'authenticated', a,
+       format('WITH x AS (INSERT INTO storage.objects (bucket_id, name) VALUES (%L, %L) RETURNING 1) SELECT count(*)::text FROM x', 'avatars', b || '/1-x.jpg'), 'ERR:42501'),
+    ('A cannot upload a name-prefix lookalike', 'authenticated', a,
+       format('WITH x AS (INSERT INTO storage.objects (bucket_id, name) VALUES (%L, %L) RETURNING 1) SELECT count(*)::text FROM x', 'avatars', a || '-flat.jpg'), 'ERR:42501'),
 
     -- Least privilege (S1)
     ('A cannot TRUNCATE transactions', 'authenticated', a,

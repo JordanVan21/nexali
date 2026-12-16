@@ -82,7 +82,9 @@ This violates least privilege and deny-by-default (ASVS V4.1.3, V1.4).
 ### SEC-06 — Unbounded user-controlled text and free-form avatar URL (Medium, VERIFIED)
 No length limits on `profiles.full_name`, `phone`, `location`, `avatar_url`, `transactions.note`/`merchant`, or `categories.name`. `full_name` and `avatar_url` are shown to **other** users (friend search, friends list, split notifications). An arbitrary `avatar_url` lets a user embed a tracking image that leaks friends' IP addresses, and very long names enable UI spoofing or abuse (ASVS V5.1.3/V5.1.4).
 
-### SEC-07 — Monetary columns accept sub-cent and unbounded values (Medium, VERIFIED)
+### SEC-07 — Monetary columns accept sub-cent and unbounded values (**withdrawn: false positive**)
+> **Correction (2026-12-14, during S3):** `transactions.amount` and `budgets.amount` are `numeric(10,2)`. Postgres stores whole cents and rejects values above 99,999,999.99 (SQLSTATE 22003). The original check read `data_type` without `numeric_precision`/`numeric_scale`. Lesson for future audits: confirm type modifiers before reporting a constraint gap. The original text is kept below for the record.
+
 `transactions.amount` and `budgets.amount` are `numeric` without a scale or upper bound. `0.001` and astronomically large values are accepted, which breaks the "integer cents" assumptions in reporting and split code (split code already assumes ≤ 99,999,999.99). Integrity (ASVS V5.1.4).
 
 ### SEC-08 — User directory enumeration and account-existence oracle (Medium, CODE)
