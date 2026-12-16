@@ -1,3 +1,4 @@
+import { authRedirectUrl } from "../native/platform";
 import { supabase } from "../supabaseClient";
 
 export async function signInWithEmailPass(email: string, password: string) {
@@ -14,7 +15,7 @@ export async function signUp(fullName: string, email: string, password: string) 
         // Sends the confirmation link back into this app (never a hardcoded
         // localhost target) so the implicit-flow client can pick up the
         // session automatically on /verify-email.
-        emailRedirectTo: `${window.location.origin}/verify-email`,
+        emailRedirectTo: authRedirectUrl("/verify-email"),
       },
     });
     if (error) throw error;
@@ -29,7 +30,7 @@ export async function signUp(fullName: string, email: string, password: string) 
  */
 export async function requestPasswordReset(email: string) {
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${window.location.origin}/reset-password`,
+    redirectTo: authRedirectUrl("/reset-password"),
   });
   if (error) throw error;
 }
@@ -58,7 +59,7 @@ export async function resendVerificationEmail(email: string) {
     type: "signup",
     email,
     options: {
-      emailRedirectTo: `${window.location.origin}/verify-email`,
+      emailRedirectTo: authRedirectUrl("/verify-email"),
     },
   });
   if (error) throw error;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildHeadersFile, contentSecurityPolicy, supabaseOrigin } from "./securityHeaders";
+import { buildHeadersFile, contentSecurityPolicy, metaContentSecurityPolicy, supabaseOrigin } from "./securityHeaders";
 
 const URL_ = "https://abcdefghijklmnopqrst.supabase.co";
 
@@ -55,5 +55,11 @@ describe("security headers (SEC-09)", () => {
 
   it("allows a local Supabase over http for local builds", () => {
     expect(supabaseOrigin("http://127.0.0.1:54321")).toBe("http://127.0.0.1:54321");
+  });
+
+  it("uses the same policy in the meta tag for the native app, minus header-only frame-ancestors", () => {
+    const meta = metaContentSecurityPolicy(URL_);
+    expect(meta).not.toContain("frame-ancestors");
+    expect(meta).toBe(csp.split("; ").filter((d) => !d.startsWith("frame-ancestors")).join("; "));
   });
 });

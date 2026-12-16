@@ -142,5 +142,7 @@ npx supabase db query --local -f supabase/tests/security/authorization_abuse.sql
 
 ## Other documentation
 
+- [MOBILE.md](MOBILE.md): iOS and Android apps (Capacitor)
+
 - [MASTER_SPEC.md](MASTER_SPEC.md): product specification and implementation order
 - [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md): colors, typography, spacing and components

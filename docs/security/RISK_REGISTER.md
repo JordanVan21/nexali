@@ -38,6 +38,8 @@ Living document. Update the status whenever a finding is remediated, and record 
 | SEC-27 | CSV formula injection | Low | Low | Cells exported raw | Prefix `'` on cells starting with = + - @ tab CR | OWASP CSV injection | Unit tests | Review | **Verified** 2026-12-15: `csvExport.test.ts` |
 | SEC-28 | `reports_summary` months unbounded | Low | Low | No upper bound | Cap at 60 | API4 | Abuse-suite case | Review | **Verified** 2026-12-15: `20261215000100` deployed (prod catalog shows the cap); local: 12 accepted, 61 rejected |
 | SEC-29 | Dev tooling advisories | Low | Low | Outdated dev deps | Vitest 4.1.12, `npm audit fix` | A06 | `npm audit` | Review | **Verified** 2026-12-15: `npm audit` 0 vulnerabilities; lockfile registry-only |
+| MOB-01 | Deep links not yet verified (Universal Links / App Links) | Low | Low | Needs final domain and native projects | AASA and assetlinks.json on the website; associated domains / autoVerify intent filter; no custom scheme | MASVS-PLATFORM | Device test: only the real app opens site links | Mobile | Open (planned, docs/MOBILE.md) |
+| MOB-02 | Native session storage | Medium | — | WebView localStorage readable by any script | Keychain/Keystore via `capacitor-secure-storage-plugin`; `detectSessionInUrl: false` on native | MASVS-STORAGE | Unit tests; device check that sign-in persists and sign-out clears | Mobile | **Remediated (unverified on device)** 2026-12-15: `src/native/secureSessionStorage.ts`, client config test |
 
 ## Exceptions
 

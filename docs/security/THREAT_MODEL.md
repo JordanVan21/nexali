@@ -93,6 +93,14 @@ _Last updated: 2026-12-14 (initial)._
 | Unreviewed change to main | — | Branch protection unknown (SEC-12) |
 | Testing damages production | Rolled-back transactions only | No staging/local DB use (SEC-14) |
 
+### TB4 — Native apps (iOS/Android, Capacitor)
+| STRIDE | Threat | Mitigation | Gap |
+|---|---|---|---|
+| I | Session tokens read from WebView storage (XSS, device backup) | Session in Keychain/Keystore; CSP meta tag in the app | Website still uses localStorage (SEC-09) |
+| S | Another app intercepts deep links | Only https links on the website's host are routed; no custom scheme | Universal/App Links verification not set up yet (MOB-01) |
+| T | App loads remote or injected code | No `server.url`; bundled build only; mixed content blocked; debugging off | — |
+| E | Link opens a dangerous scheme from inside the app | Only http(s) to another origin goes to the system browser; everything else ignored | — |
+
 ## 5. Abuse cases (to keep as negative tests)
 
 1. User A calls `GET /rest/v1/transactions?user_id=eq.<B>`: must return `[]`.
@@ -110,6 +118,8 @@ _Last updated: 2026-12-14 (initial)._
 13. Search text containing PostgREST syntax (`,` `(` `)` `"` `.`) or LIKE wildcards: must match literally and never change the filter (SEC-25).
 14. A split payload with thousands of rows or megabytes of text: rejected before any write (SEC-26).
 15. A transaction note like `=HYPERLINK(...)` exported to CSV: opens as text, not a formula (SEC-27).
+16. A deep link to another host, or to `//evil.example`, opened in the app: ignored (TB4).
+17. A `javascript:` or `intent:` link tapped inside the app: never opened (TB4).
 
 ## 6. Security event visibility
 

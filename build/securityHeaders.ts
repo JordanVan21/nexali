@@ -51,6 +51,19 @@ export function contentSecurityPolicy(supabase: string): string {
   ].join("; ");
 }
 
+/**
+ * The same policy for a <meta http-equiv> tag in index.html, which is what
+ * protects the iOS/Android app (it loads dist/ directly, so _headers never
+ * applies there). `frame-ancestors` is ignored in meta tags, so it stays
+ * header-only (plus X-Frame-Options).
+ */
+export function metaContentSecurityPolicy(supabase: string): string {
+  return contentSecurityPolicy(supabase)
+    .split("; ")
+    .filter((d) => !d.startsWith("frame-ancestors"))
+    .join("; ");
+}
+
 export function buildHeadersFile(supabaseUrl: string | undefined): string {
   const supabase = supabaseOrigin(supabaseUrl);
   return [

@@ -26,6 +26,7 @@ import AppLayout from "./AppLayout";
 import { AuthGate } from "./AuthGate";
 import { supabase } from "./supabaseClient";
 import { startAuthCacheSync } from "./lib/authCacheSync";
+import { NativeBridge } from "./native/NativeBridge";
 
 const queryClient = new QueryClient();
 
@@ -37,6 +38,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
+        <NativeBridge />
         <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/signup" element={<SignUp />} />

@@ -29,4 +29,6 @@ cp .env.example .env    # add your Supabase URL and anon key
 npm run dev             # http://localhost:5173
 ```
 
-For full setup, testing, database and deployment instructions, see the [development guide](docs/DEVELOPMENT.md).
+Nexali runs on the web and as iOS and Android apps from the same codebase.
+
+For full setup, testing, database and deployment instructions, see the [development guide](docs/DEVELOPMENT.md); for the phone apps, see [MOBILE.md](docs/MOBILE.md).
