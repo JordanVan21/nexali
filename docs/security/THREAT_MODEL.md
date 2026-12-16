@@ -107,6 +107,9 @@ _Last updated: 2026-12-14 (initial)._
 10. Sign in as B in a tab where A's session expired: no A data may render.
 11. A stolen session calls `delete-user` without the password: must be rejected (400/403), and guesses stop after 5 per hour (SEC-11).
 12. A user pages through the directory with short or many searches: < 3 chars returns nothing; over 30/min returns 429 (SEC-08).
+13. Search text containing PostgREST syntax (`,` `(` `)` `"` `.`) or LIKE wildcards: must match literally and never change the filter (SEC-25).
+14. A split payload with thousands of rows or megabytes of text: rejected before any write (SEC-26).
+15. A transaction note like `=HYPERLINK(...)` exported to CSV: opens as text, not a formula (SEC-27).
 
 ## 6. Security event visibility
 

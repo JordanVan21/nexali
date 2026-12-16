@@ -33,6 +33,11 @@ Living document. Update the status whenever a finding is remediated, and record 
 | SEC-22 | Receipt images to AWS | Info | — | Design | Privacy notice | Privacy by Design | Doc exists | S7 | Open |
 | SEC-23 | Public repo internal details | Info | — | Public repo | Redact real test UUIDs/names; consider making the repo private | — | Review | S7 | Open |
 | SEC-24 | Global categories readable by anon | Info | — | Policy + grants | Closed by SEC-02 | — | — | S1 | **Verified** 2026-12-14 (anon table access denied in prod) |
+| SEC-25 | PostgREST filter injection in transaction search | Medium | Medium | User text interpolated into `.or()` with comma-only escaping | Quote and LIKE-escape filter values (`postgrestFilter.ts`); UUID-check ids | A03, API8 | Local PostgREST check with crafted searches | Review | **Verified** 2026-12-15: local check 8/8 literal matches (old code: injected condition took effect, `x,y(z)` parse error, `%` wildcard); unit tests. Other users' rows never reachable (user_id filter + RLS) |
+| SEC-26 | Unbounded split text and payload | Medium | Medium | No CHECKs or payload limits | Length CHECKs; payload size/count limits in `submit_split_expense` wrapper; frontend truncation | API4, ASVS V5.1 | Abuse-suite cases | Review | **Remediated (verified locally)** 2026-12-15: `20261215000100` (not yet deployed); abuse suite 71/71; valid split still submits locally |
+| SEC-27 | CSV formula injection | Low | Low | Cells exported raw | Prefix `'` on cells starting with = + - @ tab CR | OWASP CSV injection | Unit tests | Review | **Verified** 2026-12-15: `csvExport.test.ts` |
+| SEC-28 | `reports_summary` months unbounded | Low | Low | No upper bound | Cap at 60 | API4 | Abuse-suite case | Review | **Remediated (verified locally)** 2026-12-15: `20261215000100` (not yet deployed); 12 accepted, 61 rejected |
+| SEC-29 | Dev tooling advisories | Low | Low | Outdated dev deps | Vitest 4.1.12, `npm audit fix` | A06 | `npm audit` | Review | **Verified** 2026-12-15: `npm audit` 0 vulnerabilities; lockfile registry-only |
 
 ## Exceptions
 

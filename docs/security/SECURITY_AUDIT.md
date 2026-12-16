@@ -150,3 +150,32 @@ Receipt images (which can contain partial card numbers and locations) are sent t
 ## 6. Positive notes
 
 Core row ownership is enforced at the database layer and holds up against direct API access. The highest-risk historical issue (SEC history, `delete_user_everything`) was found and fixed. There are no secrets in a public history, and the frontend avoids the common XSS sinks. The open issues are mostly least-privilege gaps around the edges, not a broken core model.
+
+## 7. Follow-up review (2026-12-15)
+
+**Scope:** full re-review after S1–S5: injection (SQL, PostgREST filters, HTML, CSV), authorization of every client-callable function, RLS on every table, storage policies, exposure of user personal data, input limits, Edge Functions, auth flows, dependencies, and full git history for secrets. Live checks were read-only against production, or ran on the local Supabase.
+
+### SEC-25 — PostgREST filter injection in transaction search (Medium, VERIFIED)
+`transactions.ts` built `.or("merchant.ilike.%<text>%,note.ilike.%<text>%")` escaping only commas. On the local stack, a crafted search (`x",merchant.neq.zzz,note.eq."`) changed the filter and returned every one of the caller's rows, `x,y(z)` returned a parse error, and `%`/`_` acted as wildcards. Other users' rows were never returned (explicit `user_id` filter plus RLS). Fixed by quoting and LIKE-escaping user text (`src/lib/postgrestFilter.ts`); the same local check now returns only literal matches (8/8). `categories.ts` now validates the session user id as a UUID before using it in a filter.
+
+### SEC-26 — Unbounded Split Expenses text and payload size (Medium, CODE)
+`split_receipts.merchant` and `split_receipt_items.description` had no length limit, and `submit_split_expense` accepted any number of participants, receipts and items. That text is shown to the other participants. Fixed in `20261215000100`: length CHECKs, and payload limits in the throttled wrapper (≤ 256 KB, ≤ 20 participants, ≤ 20 receipts, ≤ 200 items and ≤ 20 adjustments per receipt). The frontend shortens scanned text to the same limits.
+
+### SEC-27 — CSV export formula injection (Low, CODE)
+Merchant, note and category cells beginning with `=`, `+`, `-`, `@`, tab or CR were exported as-is and run as formulas by spreadsheet apps (receipt scanning can fill the merchant from an image). Fixed by prefixing such cells with `'`.
+
+### SEC-28 — `reports_summary` month count unbounded (Low, CODE)
+Any positive `p_months_count` was accepted; the app uses 1–12. Capped at 60.
+
+### SEC-29 — Moderate advisories in development tooling (Low, VERIFIED)
+`@vitest/mocker` and `semver` (dev/build only, nothing in `dist/`). Fixed: Vitest 4.1.12 and `npm audit fix`; `npm audit` reports 0 vulnerabilities.
+
+### Reviewed and found sound
+- **SQL injection:** no client-reachable dynamic SQL; the only `EXECUTE format()` uses `%I` on catalog identifiers inside a migration.
+- **Function authorization:** all 20 client-callable functions take identity from `auth.uid()`; none accepts an acting-user id. ID-taking functions check recipient or participant ownership.
+- **RLS:** every table owner-scoped or split-participant-scoped; `profiles` (phone, location, bio) readable by its owner only. Other users' name, avatar and email are reachable only through definer RPCs (email: accepted friends, or an exact-email search).
+- **Mass assignment:** no privileged columns on user-updatable tables; profile fields length- and enum-checked.
+- **Storage:** avatar listing, upload, update and delete limited to the caller's own folder.
+- **Frontend:** no HTML sinks; notification links set server-side only and rendered via `<Link>`; sign-in redirect restricted to same-site paths.
+- **Edge Functions:** JWT required, CORS allowlist, generic errors, size and magic-byte checks and a server-side quota on scanning, password re-entry on deletion.
+- **Secrets:** no keys, tokens or `.env` files in any commit on any branch.

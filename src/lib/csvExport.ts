@@ -3,6 +3,16 @@ import { formatInTimeZone } from "./timezone";
 
 const CSV_HEADER = ["Date", "Type", "Category", "Merchant", "Note", "Amount"];
 
+/**
+ * SEC-27: a cell starting with = + - @ tab or CR is run as a formula by
+ * Excel/Sheets/Numbers. Prefix such text with ' so it opens as plain text
+ * (OWASP CSV injection guidance). Applied to free-text columns only; the
+ * Amount column is a number we format ourselves.
+ */
+export function neutralizeFormula(value: string): string {
+  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+}
+
 function escapeCsvField(value: string): string {
   if (/[",\r\n]/.test(value)) {
     return `"${value.replace(/"/g, '""')}"`;
@@ -28,9 +38,9 @@ export function buildTransactionsCsv(transactions: TransactionWithCat[], timeZon
   const rows = transactions.map((tx) => [
     tx.occurred_at ? formatInTimeZone(new Date(tx.occurred_at), timeZone) : "",
     tx.categories?.type ?? "",
-    tx.categories?.name ?? "Uncategorized",
-    tx.merchant ?? "",
-    tx.note ?? "",
+    neutralizeFormula(tx.categories?.name ?? "Uncategorized"),
+    neutralizeFormula(tx.merchant ?? ""),
+    neutralizeFormula(tx.note ?? ""),
     String(tx.amount),
   ]);
   return [CSV_HEADER, ...rows].map((row) => row.map(escapeCsvField).join(",")).join("\r\n");

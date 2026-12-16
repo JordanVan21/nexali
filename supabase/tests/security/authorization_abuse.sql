@@ -177,6 +177,26 @@ BEGIN
     ('reauth attempts are capped at 5 per hour', 'authenticated', a,
        'SELECT count(*)::text FROM (SELECT public.consume_reauth_attempt() FROM generate_series(1, 5)) s', 'ERR:PT429'),
 
+    -- Security review 2026-12-15: input limits (SEC-26, SEC-28)
+    ('split payload with 21 participants rejected', 'authenticated', a,
+       'SELECT public.submit_split_expense(jsonb_build_object(''participants'', (SELECT jsonb_agg(jsonb_build_object(''userId'', gen_random_uuid())) FROM generate_series(1, 21))))::text', 'ERR:22023'),
+    ('split payload with 21 receipts rejected', 'authenticated', a,
+       'SELECT public.submit_split_expense(jsonb_build_object(''receipts'', (SELECT jsonb_agg(''{}''::jsonb) FROM generate_series(1, 21))))::text', 'ERR:22023'),
+    ('split receipt with 201 items rejected', 'authenticated', a,
+       'SELECT public.submit_split_expense(jsonb_build_object(''receipts'', jsonb_build_array(jsonb_build_object(''items'', (SELECT jsonb_agg(''{}''::jsonb) FROM generate_series(1, 201))))))::text', 'ERR:22023'),
+    ('split payload over 256 KB rejected', 'authenticated', a,
+       'SELECT public.submit_split_expense(jsonb_build_object(''pad'', repeat(''x'', 300000)))::text', 'ERR:22023'),
+    ('non-object split payload rejected', 'authenticated', a,
+       'SELECT public.submit_split_expense(''[]''::jsonb)::text', 'ERR:22023'),
+    ('split merchant length constraint is validated', 'postgres', a,
+       'SELECT convalidated::text FROM pg_constraint WHERE conname = ''split_receipts_merchant_length''', 'true'),
+    ('split item description length constraint is validated', 'postgres', a,
+       'SELECT convalidated::text FROM pg_constraint WHERE conname = ''split_receipt_items_description_length''', 'true'),
+    ('reports_summary accepts 12 months', 'authenticated', a,
+       'SELECT (public.reports_summary(12, NULL) IS NOT NULL)::text', 'true'),
+    ('reports_summary rejects 61 months', 'authenticated', a,
+       'SELECT public.reports_summary(61, NULL)::text', 'ERR:P0001'),
+
     -- Anonymous caller
     ('anon cannot read categories', 'anon', NULL,
        'SELECT count(*)::text FROM public.categories', 'ERR:42501'),

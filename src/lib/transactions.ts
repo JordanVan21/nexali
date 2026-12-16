@@ -1,6 +1,7 @@
 import { supabase } from "../supabaseClient";
 import type { Database } from "../types/database.types";
 import { type Filters } from "../features/querykeys";
+import { ilikeContains } from "./postgrestFilter";
 
 type TxRow    = Database["public"]["Tables"]["transactions"]["Row"];
 type TxInsert = Database["public"]["Tables"]["transactions"]["Insert"];
@@ -136,8 +137,9 @@ function applyTransactionFilters(query: ReturnType<typeof baseTxSearchQuery>, fi
     q = q.lte("amount", filter.maxAmount);
   }
   if (filter.search && filter.search.trim()) {
-    const esc = (s: string) => s.replace(/,/g, "\\,");
-    q = q.or(`merchant.ilike.%${esc(filter.search)}%,note.ilike.%${esc(filter.search)}%`);
+    // SEC-25: quoted and LIKE-escaped, so search text is always one literal.
+    const pattern = ilikeContains(filter.search.trim());
+    q = q.or(`merchant.ilike.${pattern},note.ilike.${pattern}`);
   }
 
   const sortCol =

@@ -212,7 +212,7 @@ describe("transactionsWithFilters (real server pagination)", () => {
     expect(chain.in).toHaveBeenCalledWith("category_type", ["expense"]);
     expect(chain.gte).toHaveBeenCalledWith("amount", 5);
     expect(chain.lte).toHaveBeenCalledWith("amount", 100);
-    expect(chain.or).toHaveBeenCalledWith("merchant.ilike.%coffee%,note.ilike.%coffee%");
+    expect(chain.or).toHaveBeenCalledWith('merchant.ilike."%coffee%",note.ilike."%coffee%"');
   });
 
   it("throws the real Supabase error rather than swallowing it", async () => {
@@ -330,7 +330,7 @@ describe("fetchAllTransactionsWithFilters (batched export path)", () => {
       expect(chain.in).toHaveBeenCalledWith("category_type", ["expense"]);
       expect(chain.gte).toHaveBeenCalledWith("amount", 5);
       expect(chain.lte).toHaveBeenCalledWith("amount", 100);
-      expect(chain.or).toHaveBeenCalledWith("merchant.ilike.%coffee%,note.ilike.%coffee%");
+      expect(chain.or).toHaveBeenCalledWith('merchant.ilike."%coffee%",note.ilike."%coffee%"');
       expect(chain.order).toHaveBeenCalledWith("amount", { ascending: true });
       // Deterministic secondary tiebreak so ties can't shift between batches.
       expect(chain.order).toHaveBeenCalledWith("id", { ascending: true });

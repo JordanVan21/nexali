@@ -1,5 +1,6 @@
 import { supabase } from "../supabaseClient";
 import type { Database } from "../types/database.types";
+import { assertUuid } from "./postgrestFilter";
 
 type CategoryRow = Database["public"]["Tables"]["categories"]["Row"];
 
@@ -22,7 +23,7 @@ export async function getExpenseCategories(userId: string): Promise<
     .from("categories")
     .select("id, name")
     .eq("type", "expense")
-    .or(`user_id.eq.${userId},user_id.is.null`)
+    .or(`user_id.eq.${assertUuid(userId)},user_id.is.null`)
     .order("name");
   if (error) throw error;
   return (data ?? []) as Array<Pick<CategoryRow, "id" | "name">>;
@@ -62,7 +63,7 @@ export async function listCategoriesAll(
     }
 
   const { data, error } = await query
-    .or(`user_id.eq.${userId},user_id.is.null`)
+    .or(`user_id.eq.${assertUuid(userId)},user_id.is.null`)
     .order("name");
   if (error) throw error;
 

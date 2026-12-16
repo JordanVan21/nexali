@@ -622,6 +622,10 @@ function itemAssignmentParticipantIds(assignment: ItemAssignment): ParticipantId
  * -- the server only ever knows real Supabase user ids, never this app's
  * internal placeholder string.
  */
+/** Server limits (SEC-26); scanned text longer than this is shortened rather than rejected. */
+export const SPLIT_MERCHANT_MAX_LENGTH = 120;
+export const SPLIT_ITEM_DESCRIPTION_MAX_LENGTH = 200;
+
 export function buildSubmitSplitExpensePayload(args: {
   idempotencyKey: string;
   currency: string;
@@ -637,7 +641,7 @@ export function buildSubmitSplitExpensePayload(args: {
     currency,
     participants: participants.map((p, index) => ({ userId: toRealId(p.id), position: index })),
     receipts: receipts.map((receipt, receiptIndex) => ({
-      merchant: receipt.merchant,
+      merchant: receipt.merchant === null ? null : receipt.merchant.slice(0, SPLIT_MERCHANT_MAX_LENGTH),
       receiptDate: receipt.purchaseDate!,
       categoryId: receipt.categoryId!,
       payerUserId: toRealId(receipt.payerParticipantId!),
@@ -647,7 +651,7 @@ export function buildSubmitSplitExpensePayload(args: {
         .filter((row) => row.amountCents !== 0)
         .map((row, rowIndex) => ({ label: row.label, amountCents: row.amountCents, position: rowIndex })),
       items: receipt.items.map((item, itemIndex) => ({
-        description: item.name,
+        description: item.name.slice(0, SPLIT_ITEM_DESCRIPTION_MAX_LENGTH),
         quantity: item.quantity,
         lineTotalCents: item.totalCents,
         position: itemIndex,

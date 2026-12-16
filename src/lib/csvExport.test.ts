@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildTransactionsCsv } from "./csvExport";
+import { buildTransactionsCsv, neutralizeFormula } from "./csvExport";
 import type { TransactionWithCat } from "./transactions";
 
 function tx(overrides: Partial<TransactionWithCat> & { occurred_at: string }): TransactionWithCat {
@@ -56,5 +56,29 @@ describe("buildTransactionsCsv", () => {
 
   it("returns just the header for an empty list", () => {
     expect(buildTransactionsCsv([], "UTC")).toBe("Date,Type,Category,Merchant,Note,Amount");
+  });
+});
+
+describe("CSV formula injection (SEC-27)", () => {
+  it.each(["=HYPERLINK(\"http://evil\",\"x\")", "+1+1", "-2+3", "@SUM(A1)", "\tcmd", "\rcmd"])(
+    "prefixes a cell starting with a formula character: %s",
+    (value) => {
+      expect(neutralizeFormula(value)).toBe(`'${value}`);
+    }
+  );
+
+  it("leaves ordinary text alone", () => {
+    for (const value of ["Whole Foods", "", "Trader Joe's", "A-1 Market", "50% off"]) {
+      expect(neutralizeFormula(value)).toBe(value);
+    }
+  });
+
+  it("neutralizes merchant, note and category in the export, but not the amount", () => {
+    const csv = buildTransactionsCsv(
+      [tx({ amount: 5, occurred_at: "2025-06-05T12:00:00Z", merchant: "=cmd|' /C calc'!A0", note: "@evil", categories: { id: 2, name: "+Fees", type: "expense" } })],
+      "UTC"
+    );
+    const row = csv.split("\r\n")[1];
+    expect(row).toBe(`2025-06-05,expense,'+Fees,'=cmd|' /C calc'!A0,'@evil,5`);
   });
 });

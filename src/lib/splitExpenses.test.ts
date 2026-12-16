@@ -3,6 +3,8 @@ import {
   YOU_PARTICIPANT_ID,
   amountPaidCents,
   buildSubmitSplitExpensePayload,
+  SPLIT_ITEM_DESCRIPTION_MAX_LENGTH,
+  SPLIT_MERCHANT_MAX_LENGTH,
   canProcessSplit,
   centsToDollars,
   computeNetBalances,
@@ -687,6 +689,23 @@ describe("buildSubmitSplitExpensePayload", () => {
 
     expect(payload.receipts[0].payerUserId).toBe(ALEX_ID);
     expect(payload.receipts[0].items[0].participantIds).toEqual([ALEX_ID]);
+  });
+
+  it("shortens scanned merchant and item text to the server limits (SEC-26)", () => {
+    const r = receipt({
+      merchant: "M".repeat(500),
+      payerParticipantId: YOU_PARTICIPANT_ID,
+      items: [item({ name: "D".repeat(500), assignment: { kind: "mine" } })],
+    });
+    const payload = buildSubmitSplitExpensePayload({
+      idempotencyKey: "key-1",
+      currency: "USD",
+      creatorUserId: CREATOR_ID,
+      participants: realParticipants(),
+      receipts: [r],
+    });
+    expect(payload.receipts[0].merchant).toHaveLength(SPLIT_MERCHANT_MAX_LENGTH);
+    expect(payload.receipts[0].items[0].description).toHaveLength(SPLIT_ITEM_DESCRIPTION_MAX_LENGTH);
   });
 
   it("sends participant position as their array index, not a stored field", () => {
