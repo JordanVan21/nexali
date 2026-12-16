@@ -101,6 +101,29 @@ Both require a signed-in user's JWT. Supabase provides `SUPABASE_URL`, `SUPABASE
 - **Local:** copy `supabase/.env.example` to `supabase/.env`, then run `npx supabase functions serve`.
 - **Deployed:** set secrets with `npx supabase secrets set NAME=value`, then `npx supabase functions deploy <name>`.
 
+## Hosting (Cloudflare Pages)
+
+The web app is a static build (`dist/`) served by Cloudflare Pages; Supabase is the backend.
+
+**One-time setup** (in the Cloudflare dashboard: Workers & Pages → Create → Pages → Connect to Git):
+
+| Setting | Value |
+|---|---|
+| Framework preset | None (or Vite) |
+| Build command | `npm run build` |
+| Build output directory | `dist` |
+| Environment variables | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (same values as `.env`) |
+
+The build writes `dist/_headers` with the Content-Security-Policy and other security headers ([build/securityHeaders.ts](../build/securityHeaders.ts)); it fails if `VITE_SUPABASE_URL` is missing. With no `404.html`, Pages serves `index.html` for unknown paths, so client-side routes work.
+
+**After the first deploy**, add the site's URL (e.g. `https://nexali.pages.dev` and any custom domain):
+
+1. Supabase → Auth → URL Configuration: set the Site URL and add it to Redirect URLs (sign-up and password-reset emails link there).
+2. Edge Function secret: `npx supabase secrets set ALLOWED_ORIGINS=https://your-site` (CORS for `delete-user` and `scan-receipt`).
+3. Open the site with the browser console open and check for CSP violations, then scan the headers (e.g. securityheaders.com).
+
+Every branch push gets its own preview URL; production deploys from the production branch you choose.
+
 ## Security testing
 
 Security tests run against the local Supabase only, never against production.
