@@ -64,6 +64,13 @@ export function FriendAutocomplete({
     setQuery("");
   }
 
+  // Focus the search input as soon as the panel has committed. Deterministic
+  // (unlike a requestAnimationFrame), so keystrokes typed right after opening
+  // can never land on the trigger button instead of the input.
+  React.useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
   React.useEffect(() => {
     if (!open) return;
     function handleClickOutside(event: MouseEvent) {
@@ -116,10 +123,7 @@ export function FriendAutocomplete({
         size="sm"
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => {
-          setOpen((o) => !o);
-          if (!open) requestAnimationFrame(() => inputRef.current?.focus());
-        }}
+        onClick={() => setOpen((o) => !o)}
       >
         <UserPlus className="h-4 w-4" aria-hidden="true" />
         Add Person

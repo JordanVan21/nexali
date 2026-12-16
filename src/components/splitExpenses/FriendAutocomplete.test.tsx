@@ -37,6 +37,9 @@ function renderPicker(overrides: Partial<React.ComponentProps<typeof FriendAutoc
 
 async function open(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: /add person/i }));
+  // Opening must move focus into the search input synchronously with the
+  // render, so keyboard input that follows immediately goes to the combobox.
+  expect(screen.getByRole("combobox")).toHaveFocus();
 }
 
 describe("FriendAutocomplete", () => {
