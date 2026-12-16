@@ -36,6 +36,7 @@ dist/
 
 # Supabase CLI temporary state
 supabase/.temp/
+supabase/.branches/
 
 # Original Stitch export archive
 docs/design-reference/*.zip

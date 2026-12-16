@@ -1,69 +1,32 @@
-# React + TypeScript + Vite
+# Nexali
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Nexali is a personal-finance app for keeping track of where your money goes. Log your spending, set budgets that reset on your schedule, see reports on your habits, and split shared bills with friends without the awkward math.
 
-Currently, two official plugins are available:
+## Features
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+- **Dashboard**: income, expenses and budget progress at a glance
+- **Transactions**: add, search and filter your spending, export to CSV, or scan a receipt to fill it in
+- **Budgets and categories**: your own categories and budgets on a reset cycle that fits you
+- **Reports**: where your money goes by category, and how this period compares to the last
+- **Split expenses**: split a bill with friends item by item, including tax and tip, and see who owes what
+- **Friends and notifications**: add friends, and get alerts for budgets, friend requests and splits
+- **Profile and settings**: avatar, timezone, currency and display preferences
+- **Aura** (coming soon): an AI assistant that answers questions about your own finances, read-only
 
-## Expanding the ESLint configuration
+## Privacy and security
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+Nexali handles personal financial data. Every account's data is isolated at the database level, receipt images are processed and not stored, and deleting your account requires your password and removes your data. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
-```js
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+## Built with
 
-      // Remove tseslint.configs.recommended and replace with this
-      ...tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      ...tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      ...tseslint.configs.stylisticTypeChecked,
+React, TypeScript, Vite, Tailwind CSS and Supabase.
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+## Running locally
+
+```bash
+npm ci
+cp .env.example .env    # add your Supabase URL and anon key
+npm run dev             # http://localhost:5173
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+For full setup, testing, database and deployment instructions, see the [development guide](docs/DEVELOPMENT.md).
