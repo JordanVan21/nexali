@@ -39,3 +39,5 @@ supabase/.temp/
 
 # Original Stitch export archive
 docs/design-reference/*.zip
+# Original Lovable design export (kept locally, not tracked)
+lovable_design/
