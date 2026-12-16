@@ -1,3 +1,4 @@
+import { devError } from "./devLog";
 const FALLBACK_MESSAGE = "Something went wrong. Please try again.";
 
 /**
@@ -13,9 +14,7 @@ const FALLBACK_MESSAGE = "Something went wrong. Please try again.";
 export function normalizeAuthError(error: unknown, fallback: string = FALLBACK_MESSAGE): string {
   if (!error) return fallback;
 
-  if (import.meta.env.DEV) {
-    console.error("Auth error:", error);
-  }
+  devError("Auth error:", error);
 
   const message = error instanceof Error ? error.message : String(error);
   const lower = message.toLowerCase();

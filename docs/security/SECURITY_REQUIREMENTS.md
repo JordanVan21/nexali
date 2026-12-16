@@ -18,7 +18,7 @@ Baseline: OWASP ASVS 4.0.3 Level 2 where applicable to a Supabase-backed SPA. ID
 | AU-3 | Brute-force and credential-stuffing throttling | V2.2.1 | Supabase default; unverified |
 | AU-4 | Reauthentication for account deletion and password change | V3.7.1 | Implemented for deletion (password re-entry, server-side); password change via emailed link + *Secure password change* (SEC-10). Verified locally; **function not yet deployed** |
 | AU-5 | Generic auth error messages (no enumeration) | V2.2 | Met in UI; search oracle bounded by rate limit and 3-char minimum (SEC-08, verified 2026-12-15) |
-| AU-6 | Sign-out revokes the session and clears cached data | V3.3.1 | Met on explicit sign-out; **SEC-19** |
+| AU-6 | Sign-out revokes the session and clears cached data | V3.3.1 | Met: explicit sign-out, plus app-wide handling of expiry, other-tab sign-out and user change (SEC-19) |
 | AU-7 | MFA available for users (recommended) | V2.8 | Not offered |
 | **Input and data** | | | |
 | DV-1 | All user-controlled text has length limits at the database | V5.1.3 | **Not met (SEC-06)** |

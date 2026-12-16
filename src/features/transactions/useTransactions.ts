@@ -1,3 +1,4 @@
+import { devError } from "../../lib/devLog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   deleteTransaction,
@@ -69,7 +70,7 @@ export function useDeleteTransaction(userId: string) {
     },
 
     onError: (error, id) => {
-      console.error(`Failed to delete transaction ${id}:`, error);
+      devError(`Failed to delete transaction ${id}:`, error);
     },
 
     onSettled: async () => {
@@ -127,7 +128,7 @@ export function useSaveTransaction(userId: string) {
 
     onError: (error, vars) => {
       const action = vars.existingId ? "update" : "create";
-      console.error(`Failed to ${action} transaction:`, error);
+      devError(`Failed to ${action} transaction:`, error);
     },
 
     onSettled: async () => {

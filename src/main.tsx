@@ -24,8 +24,14 @@ import Friends from "./pages/Friends";
 
 import AppLayout from "./AppLayout";
 import { AuthGate } from "./AuthGate";
+import { supabase } from "./supabaseClient";
+import { startAuthCacheSync } from "./lib/authCacheSync";
 
 const queryClient = new QueryClient();
+
+// SEC-19: drop the previous user's cached data whenever the session ends or
+// changes, not only on the explicit Sign out button.
+startAuthCacheSync(supabase.auth, queryClient);
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

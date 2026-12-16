@@ -1,6 +1,7 @@
 import { supabase } from "../supabaseClient";
 import type { Database } from "../types/database.types";
 import { getErrorMessage } from "./utils";
+import { devError } from "./devLog";
 
 type CategoryRow = Database["public"]["Tables"]["categories"]["Row"];
 type BudgetRow = Database["public"]["Tables"]["budgets"]["Row"]
@@ -32,7 +33,7 @@ export const getBudgets = async (userId: string): Promise<Budget[]> => {
 
     return (data ?? []) as Budget[];
   } catch (e) {
-    console.error("Error fetching budgets:", getErrorMessage(e));
+    devError("Error fetching budgets:", getErrorMessage(e));
     return [];
   }
 };
