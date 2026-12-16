@@ -156,7 +156,7 @@ describe("Account page", () => {
     expect(screen.getByLabelText(/type delete to confirm/i)).toBeInTheDocument();
   });
 
-  it("keeps the confirm button disabled until DELETE is typed exactly", async () => {
+  it("keeps the confirm button disabled until the password is entered and DELETE is typed exactly", async () => {
     userState = { data: baseUser(), isLoading: false, isError: false };
     const user = userEvent.setup();
     renderWithProviders(<Account />);
@@ -166,6 +166,11 @@ describe("Account page", () => {
     const dialogConfirm = screen.getByRole("button", { name: /delete my account/i });
     expect(dialogConfirm).toBeDisabled();
 
+    await user.type(screen.getByLabelText(/type delete to confirm/i), "DELETE");
+    expect(dialogConfirm).toBeDisabled(); // no password yet
+
+    await user.type(screen.getByLabelText(/current password/i), "hunter22");
+    await user.clear(screen.getByLabelText(/type delete to confirm/i));
     await user.type(screen.getByLabelText(/type delete to confirm/i), "nope");
     expect(dialogConfirm).toBeDisabled();
 
@@ -186,16 +191,29 @@ describe("Account page", () => {
     expect(screen.queryByLabelText(/type delete to confirm/i)).not.toBeInTheDocument();
   });
 
-  it("invokes the real deletion mutation only after typed confirmation", async () => {
+  it("asks for the current password as a masked password field", async () => {
     userState = { data: baseUser(), isLoading: false, isError: false };
     const user = userEvent.setup();
     renderWithProviders(<Account />);
 
     await user.click(screen.getByRole("button", { name: /delete my account/i }));
-    await user.type(await screen.findByLabelText(/type delete to confirm/i), "DELETE");
+    const password = await screen.findByLabelText(/current password/i);
+    expect(password).toHaveAttribute("type", "password");
+    expect(password).toHaveAttribute("autocomplete", "current-password");
+  });
+
+  it("invokes the real deletion mutation with the entered password only after typed confirmation", async () => {
+    userState = { data: baseUser(), isLoading: false, isError: false };
+    const user = userEvent.setup();
+    renderWithProviders(<Account />);
+
+    await user.click(screen.getByRole("button", { name: /delete my account/i }));
+    await user.type(await screen.findByLabelText(/current password/i), "hunter22");
+    await user.type(screen.getByLabelText(/type delete to confirm/i), "DELETE");
     await user.click(screen.getByRole("button", { name: /delete my account/i }));
 
     expect(deleteMutate).toHaveBeenCalledTimes(1);
+    expect(deleteMutate).toHaveBeenCalledWith("hunter22", expect.anything());
   });
 
   it("shows a deleting state and prevents duplicate submissions while pending", async () => {
@@ -232,7 +250,8 @@ describe("Account page", () => {
     });
 
     await user.click(screen.getByRole("button", { name: /delete my account/i }));
-    await user.type(await screen.findByLabelText(/type delete to confirm/i), "DELETE");
+    await user.type(await screen.findByLabelText(/current password/i), "hunter22");
+    await user.type(screen.getByLabelText(/type delete to confirm/i), "DELETE");
     await user.click(screen.getByRole("button", { name: /delete my account/i }));
 
     await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));

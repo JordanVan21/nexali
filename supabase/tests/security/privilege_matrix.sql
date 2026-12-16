@@ -28,7 +28,7 @@ column_update_allow(obj, col) AS (
 function_allow(fn) AS (
   VALUES
     ('accept_friend_request'), ('accept_split_expense'), ('budgets_progress'),
-    ('consume_receipt_scan_quota'), ('dashboard_summary'), ('decline_friend_request'),
+    ('consume_reauth_attempt'), ('consume_receipt_scan_quota'), ('dashboard_summary'), ('decline_friend_request'),
     ('decline_split_expense'), ('get_incoming_friend_request_count'), ('is_valid_tz'),
     ('list_friends'), ('list_incoming_friend_requests'), ('remove_friend'),
     ('reports_summary'), ('search_nexali_users'), ('send_friend_request'),

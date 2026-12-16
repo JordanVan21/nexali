@@ -66,9 +66,9 @@ export default function Account() {
     authUser.created_at &&
     new Date(authUser.created_at).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
-  const handleDeleteConfirm = () => {
+  const handleDeleteConfirm = (password: string) => {
     if (deleteUser.isPending) return;
-    deleteUser.mutate(undefined, {
+    deleteUser.mutate(password, {
       onSuccess: async () => {
         setDeleteOpen(false);
         await signOut();

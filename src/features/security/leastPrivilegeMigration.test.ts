@@ -23,6 +23,10 @@ const INTERNAL_ONLY = [
   "_can_view_split_item",
   "delete_user_everything",
   "evaluate_budget_notifications",
+  // S4
+  "_consume_rate_limit",
+  "_send_friend_request_unthrottled",
+  "_submit_split_expense_unthrottled",
 ];
 
 describe(S1, () => {

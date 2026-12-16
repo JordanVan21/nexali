@@ -1,5 +1,9 @@
 /// <reference lib="deno.ns" />
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+import { verifyPasswordReauth } from "../_shared/reauth.ts";
+
+// The only body field is { password }; anything larger is rejected unread.
+const MAX_BODY_BYTES = 4096;
 
 // Comma-separated list of allowed browser origins, e.g.
 // "https://nexali.app,https://www.nexali.app". Configure this as an Edge
@@ -68,6 +72,39 @@ Deno.serve(async (req) => {
       return safeErrorResponse(401, "Unauthorized", origin, authErr?.message);
     }
     const userId = authData.user.id;
+
+    // 1b) Reauthentication (SEC-11): the caller must re-enter their password.
+    // A stolen session token alone can't delete the account. Runs before any
+    // destructive step. The password is never logged.
+    const rawBody = await req.text();
+    if (rawBody.length > MAX_BODY_BYTES) {
+      return safeErrorResponse(400, "Invalid request.", origin);
+    }
+    let password: unknown;
+    try {
+      password = rawBody ? (JSON.parse(rawBody) as { password?: unknown }).password : undefined;
+    } catch {
+      return safeErrorResponse(400, "Invalid request.", origin);
+    }
+    const tempClient = createClient(supabaseUrl, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const reauth = await verifyPasswordReauth(authData.user, password, {
+      consumeAttempt: async () => {
+        const { error } = await userClient.rpc("consume_reauth_attempt");
+        return { error };
+      },
+      signInWithPassword: async (email, pw) => {
+        const { data, error } = await tempClient.auth.signInWithPassword({ email, password: pw });
+        return { userId: data?.user?.id ?? null, error: error ? error.message : null };
+      },
+      revokeTempSession: async () => {
+        await tempClient.auth.signOut({ scope: "local" });
+      },
+    });
+    if (!reauth.ok) {
+      return safeErrorResponse(reauth.status, reauth.message, origin, reauth.logDetail);
+    }
 
     // 2) Admin client for destructive ops
     const admin = createClient(supabaseUrl, serviceKey);

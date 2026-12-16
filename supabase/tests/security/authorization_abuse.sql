@@ -141,6 +141,42 @@ BEGIN
     ('A cannot read receipt_scan_usage', 'authenticated', a,
        'SELECT count(*)::text FROM public.receipt_scan_usage', 'ERR:42501'),
 
+    -- S4: user search (SEC-08) and rate limits (SEC-15, SEC-11)
+    ('2-char search returns nothing', 'authenticated', a,
+       'SELECT count(*)::text FROM public.search_nexali_users(''te'')', '0'),
+    ('exact-email search still finds a user', 'authenticated', a,
+       'SELECT count(*)::text FROM public.search_nexali_users(''b@test.local'')', '1'),
+    ('exact-email search reveals only that email', 'authenticated', a,
+       'SELECT string_agg(coalesce(email, ''NULL''), '','') FROM public.search_nexali_users(''b@test.local'')', 'b@test.local'),
+    ('search is throttled after 30 per minute', 'authenticated', a,
+       'SELECT count(*)::text FROM generate_series(1, 31) g CROSS JOIN LATERAL public.search_nexali_users(''zzz'' || g) s', 'ERR:PT429'),
+    ('A cannot read rate_limit_counters', 'authenticated', a,
+       'SELECT count(*)::text FROM public.rate_limit_counters', 'ERR:42501'),
+    ('A cannot call _consume_rate_limit', 'authenticated', a,
+       'SELECT ''ok'' FROM (SELECT public._consume_rate_limit(''search_users_minute'', 1000000, interval ''1 minute'')) s', 'ERR:42501'),
+    ('A cannot call _send_friend_request_unthrottled', 'authenticated', a,
+       format('SELECT public._send_friend_request_unthrottled(%L)::text', b), 'ERR:42501'),
+    ('A cannot call _submit_split_expense_unthrottled', 'authenticated', a,
+       'SELECT public._submit_split_expense_unthrottled(''{}''::jsonb)::text', 'ERR:42501'),
+    ('A sends a friend request under the limit', 'authenticated', a,
+       format('SELECT (public.send_friend_request(%L) IS NOT NULL)::text', b), 'true'),
+    ('seed: A at the friend-request and split hourly limits', 'postgres', a,
+       format('WITH x AS (INSERT INTO public.rate_limit_counters (user_id, action, window_start, hit_count) VALUES '
+              '(%1$L, ''friend_request_hour'', date_bin(interval ''1 hour'', now(), timestamptz ''2000-01-01 00:00:00+00''), 20), '
+              '(%1$L, ''split_submit_hour'', date_bin(interval ''1 hour'', now(), timestamptz ''2000-01-01 00:00:00+00''), 30) '
+              'ON CONFLICT (user_id, action, window_start) DO UPDATE SET hit_count = EXCLUDED.hit_count RETURNING 1) '
+              'SELECT count(*)::text FROM x', a), '2'),
+    ('A friend request is throttled at the limit', 'authenticated', a,
+       format('SELECT public.send_friend_request(%L)::text', b), 'ERR:PT429'),
+    ('A split submission is throttled at the limit', 'authenticated', a,
+       'SELECT public.submit_split_expense(''{}''::jsonb)::text', 'ERR:PT429'),
+    ('A limit does not throttle B (B gets the normal pending-request error)', 'authenticated', b,
+       format('SELECT public.send_friend_request(%L)::text', a), 'ERR:P0001'),
+    ('A can spend a reauth attempt', 'authenticated', a,
+       'SELECT ''ok'' FROM (SELECT public.consume_reauth_attempt()) s', 'ok'),
+    ('reauth attempts are capped at 5 per hour', 'authenticated', a,
+       'SELECT count(*)::text FROM (SELECT public.consume_reauth_attempt() FROM generate_series(1, 5)) s', 'ERR:PT429'),
+
     -- Anonymous caller
     ('anon cannot read categories', 'anon', NULL,
        'SELECT count(*)::text FROM public.categories', 'ERR:42501'),
@@ -150,6 +186,8 @@ BEGIN
        'SELECT public.dashboard_summary()::text', 'ERR:42501'),
     ('anon cannot call search_nexali_users', 'anon', NULL,
        'SELECT count(*)::text FROM public.search_nexali_users(''te'')', 'ERR:42501'),
+    ('anon cannot call consume_reauth_attempt', 'anon', NULL,
+       'SELECT ''ok'' FROM (SELECT public.consume_reauth_attempt()) s', 'ERR:42501'),
     ('anon cannot call _split_expense_summary', 'anon', NULL,
        'SELECT public._split_expense_summary(gen_random_uuid())::text', 'ERR:42501')
   ) AS t(name, role, actor, sql, expected)

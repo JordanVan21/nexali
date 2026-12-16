@@ -16,8 +16,8 @@ Baseline: OWASP ASVS 4.0.3 Level 2 where applicable to a Supabase-backed SPA. ID
 | AU-1 | Server-enforced password minimum ≥ 8 (target 12) and breached-password check | V2.1.1, V2.1.7 | **Unverified (SEC-10)** |
 | AU-2 | Email ownership verified before full access | V2.5 | Unverified |
 | AU-3 | Brute-force and credential-stuffing throttling | V2.2.1 | Supabase default; unverified |
-| AU-4 | Reauthentication for account deletion and password change | V3.7.1 | **Not met (SEC-11)** |
-| AU-5 | Generic auth error messages (no enumeration) | V2.2 | Met in UI; **search oracle (SEC-08)** |
+| AU-4 | Reauthentication for account deletion and password change | V3.7.1 | Implemented for deletion (password re-entry, server-side); password change via emailed link + *Secure password change* (SEC-10). Verified locally; **function not yet deployed** |
+| AU-5 | Generic auth error messages (no enumeration) | V2.2 | Met in UI; search oracle bounded by rate limit and 3-char minimum (SEC-08, verified 2026-12-15) |
 | AU-6 | Sign-out revokes the session and clears cached data | V3.3.1 | Met on explicit sign-out; **SEC-19** |
 | AU-7 | MFA available for users (recommended) | V2.8 | Not offered |
 | **Input and data** | | | |
@@ -27,7 +27,7 @@ Baseline: OWASP ASVS 4.0.3 Level 2 where applicable to a Supabase-backed SPA. ID
 | DV-4 | No raw HTML rendering of user data | V5.3.3 | Met |
 | DV-5 | Redirect targets validated | V5.1.5 | Met (`getSafeRedirectPath`) |
 | **API and resources** | | | |
-| AP-1 | Per-user rate limits on costly or spammable operations | API4 | Partial (scans only; SEC-15) |
+| AP-1 | Per-user rate limits on costly or spammable operations | API4 | Implemented: scans, search, friend requests, split submission, reauth attempts (SEC-15, verified 2026-12-15) |
 | AP-2 | Responses return only the fields the caller needs | API3 | Mostly met; **SEC-01, SEC-08** |
 | AP-3 | Errors to clients are generic; details server-side | V7.4.1 | Met for Edge Functions |
 | **Secrets and config** | | | |

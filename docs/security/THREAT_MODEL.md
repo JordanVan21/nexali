@@ -52,7 +52,7 @@ _Last updated: 2026-12-14 (initial)._
 | T | Corrupt split records | Writes only via RPCs | **Internal settlement helper callable by anyone (SEC-01)** |
 | R | Deny having submitted/accepted a split | Rows timestamped, idempotency keys | No audit log of security events (see §6) |
 | I | Read others' financial data (IDOR/BOLA) | RLS on all tables; invoker view | **Split summary helper callable by anyone (SEC-01)**; directory enumeration (SEC-08) |
-| D | Resource exhaustion via expensive queries | Pagination, server aggregates | No per-user rate limits except scans (SEC-15); unbounded text (SEC-06) |
+| D | Resource exhaustion via expensive queries | Pagination, server aggregates | Per-user rate limits on scans, search, friend requests, split submission (SEC-15) |
 | E | Call privileged functions | Most definer RPCs check `auth.uid()` | Default EXECUTE grants on every function (SEC-02) |
 
 ### Auth
@@ -60,15 +60,15 @@ _Last updated: 2026-12-14 (initial)._
 |---|---|---|---|
 | S | Credential stuffing / brute force | Supabase Auth rate limits | Hosted settings unverified (SEC-10); no MFA, no CAPTCHA |
 | S | Session theft via XSS | React escaping; no HTML sinks | Tokens in localStorage, no CSP (SEC-09) |
-| E | Stolen session performs destructive actions | Typed DELETE confirmation | No reauthentication (SEC-11) |
-| I | Account enumeration | Generic auth errors (frontend) | Search RPC oracle (SEC-08) |
+| E | Stolen session performs destructive actions | Typed DELETE + password re-entry verified server-side (SEC-11) | Password change relies on hosted *Secure password change* (SEC-10) |
+| I | Account enumeration | Generic auth errors; search needs ≥ 3 chars and is rate limited | Exact-email lookup still confirms an account exists, within the limit (SEC-08) |
 
 ### TB3 — delete-user (service role)
 | Threat | Mitigation | Gap |
 |---|---|---|
 | Delete another user's account | Target derived from verified JWT only; RPC is service-role-only | — |
 | Cross-origin abuse | CORS allowlist | — |
-| Stolen session deletes account | — | SEC-11 |
+| Stolen session deletes account | Current password required and checked server-side; 5 attempts/hour | — |
 
 ### TB4 — scan-receipt (AWS)
 | Threat | Mitigation | Gap |
@@ -103,8 +103,10 @@ _Last updated: 2026-12-14 (initial)._
 6. A non-participant calls `accept_split_expense(split)`: must raise "not a participant".
 7. Anonymous call to any user-data RPC: must raise or return nothing.
 8. User uploads `avatar.svg` with script, or a 500 MB file: **currently allowed (SEC-05)**.
-9. A friend-request flood against a victim: **currently unthrottled (SEC-15)**.
+9. A friend-request flood against a victim: throttled at 20/hour, 100/day per sender (SEC-15).
 10. Sign in as B in a tab where A's session expired: no A data may render.
+11. A stolen session calls `delete-user` without the password: must be rejected (400/403), and guesses stop after 5 per hour (SEC-11).
+12. A user pages through the directory with short or many searches: < 3 chars returns nothing; over 30/min returns 429 (SEC-08).
 
 ## 6. Security event visibility
 

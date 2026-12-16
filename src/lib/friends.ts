@@ -51,7 +51,7 @@ export interface IncomingFriendRequest {
 }
 
 /** Below this length, no search request is sent at all (see features/friends/useFriendsQueries.ts). */
-export const MIN_SEARCH_QUERY_LENGTH = 2;
+export const MIN_SEARCH_QUERY_LENGTH = 3;
 
 /**
  * A Friends user maps directly onto a Split Expenses Participant (see

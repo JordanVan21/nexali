@@ -17,7 +17,8 @@ const CONFIRM_WORD = "DELETE";
 type DeleteAccountDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onConfirm: () => void;
+  /** Called with the current password; the server re-checks it before deleting. */
+  onConfirm: (password: string) => void;
   isPending: boolean;
   errorMessage?: string | null;
 };
@@ -27,6 +28,9 @@ type DeleteAccountDialogProps = {
  * Lovable's real account.tsx pattern (type DELETE to enable the button)
  * rather than the app's single-click ConfirmDialog, since this action is
  * irreversible and destroys the signed-in session itself.
+ *
+ * Also asks for the current password (SEC-11): the delete-user Edge Function
+ * verifies it server-side, so a stolen session alone can't delete the account.
  */
 export function DeleteAccountDialog({
   open,
@@ -36,10 +40,14 @@ export function DeleteAccountDialog({
   errorMessage = null,
 }: DeleteAccountDialogProps) {
   const [value, setValue] = useState("");
-  const canConfirm = value.trim().toUpperCase() === CONFIRM_WORD;
+  const [password, setPassword] = useState("");
+  const canConfirm = value.trim().toUpperCase() === CONFIRM_WORD && password.length > 0;
 
   useEffect(() => {
-    if (!open) setValue("");
+    if (!open) {
+      setValue("");
+      setPassword("");
+    }
   }, [open]);
 
   return (
@@ -54,6 +62,19 @@ export function DeleteAccountDialog({
         </DialogHeader>
 
         {errorMessage && <StatusBanner variant="error">{errorMessage}</StatusBanner>}
+
+        <div className="space-y-1.5">
+          <Label htmlFor="delete-account-password">Current password</Label>
+          <Input
+            id="delete-account-password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            disabled={isPending}
+            className="h-11"
+          />
+        </div>
 
         <div className="space-y-1.5">
           <Label htmlFor="delete-account-confirm">
@@ -85,7 +106,7 @@ export function DeleteAccountDialog({
             variant="destructive"
             className="max-sm:w-full"
             disabled={!canConfirm || isPending}
-            onClick={onConfirm}
+            onClick={() => onConfirm(password)}
           >
             {isPending ? "Deleting…" : "Delete my account"}
           </Button>
